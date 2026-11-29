@@ -14,6 +14,8 @@ export interface Variante {
     id: number
     nombre: string
     precio: string
+    /** Sólo variantes primarias: costo de canje propio (null = el del producto, 0 = no se canjea). */
+    puntosNecesarios?: number | string | null
 }
 
 export interface ConfiguracionPuntos {

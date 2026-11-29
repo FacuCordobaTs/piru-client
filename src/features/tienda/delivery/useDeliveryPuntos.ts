@@ -1,6 +1,7 @@
 import { useCallback, useEffect, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import type { DeliveryState } from './useDeliveryState'
+import { esCanjeable } from '../puntosCanje'
 
 type Contexto = Pick<
     DeliveryState,
@@ -82,7 +83,7 @@ export function useDeliveryPuntos({
         (canjeEnvioGratis && tieneEnvioGratisCanje ? costoEnvioGratis : 0) +
         (canjeDescuento && tieneDescuentoCanje ? costoDescuento : 0)
 
-    const productosCanje = productos.filter((p) => Number(p.puntosNecesarios) > 0)
+    const productosCanje = productos.filter((p) => esCanjeable(p))
 
     const tieneOpcionesCanje = productosCanje.length > 0
 

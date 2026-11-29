@@ -124,6 +124,11 @@ export interface Opcion {
     nombre: string
     /** Variantes: precio de la variante. Extras: lo que suma. */
     precio: number
+    /**
+     * Sólo variantes primarias: lo que cuesta canjear el producto con esta variante, si tiene
+     * costo propio (`null` = el `puntosNecesarios` del producto; `0` = esta variante no se canjea).
+     */
+    puntosNecesarios?: number | null
 }
 
 export interface Ingrediente {

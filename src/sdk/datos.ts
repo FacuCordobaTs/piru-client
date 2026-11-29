@@ -154,7 +154,12 @@ export function normalizarProducto(p: Record<string, unknown>): ProductoBase {
     const secundarios = Array.isArray(p.agregadosSecundarios)
         ? opciones(p.agregadosSecundarios)
         : opciones(agregados.filter((a) => a.grupo === 2))
-    const variantes = opciones(p.variantes)
+    // Las variantes primarias pueden tener su propio costo de canje (features/tienda/puntosCanje.ts).
+    const crudas = Array.isArray(p.variantes) ? (p.variantes as Record<string, unknown>[]) : []
+    const variantes = opciones(p.variantes).map((o) => ({
+        ...o,
+        puntosNecesarios: numero(crudas.find((v) => v.id === o.id)?.puntosNecesarios),
+    }))
     const variantesSecundarias = opciones(p.variantesSecundarias)
     const ingredientes = Array.isArray(p.ingredientes)
         ? (p.ingredientes as Record<string, unknown>[])

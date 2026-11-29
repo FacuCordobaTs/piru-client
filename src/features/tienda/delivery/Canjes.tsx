@@ -1,5 +1,6 @@
 import { Check, Sparkles } from 'lucide-react'
 import { fotosDeProducto } from '@/lib/fotosProducto'
+import { etiquetaPuntosCanje } from '../puntosCanje'
 import type { ProductoTienda } from '../datos'
 import type { MenuDeliveryModel } from './useMenuDelivery'
 
@@ -79,7 +80,7 @@ const ProductoCanjeCard = ({
         <button
             type="button"
             onClick={onClick}
-            aria-label={`${producto.nombre}, ${producto.puntosNecesarios} puntos${cantidadEnCarrito ? `, en tu pedido (${cantidadEnCarrito})` : ', canjear'}`}
+            aria-label={`${producto.nombre}, ${etiquetaPuntosCanje(producto, 'puntos')}${cantidadEnCarrito ? `, en tu pedido (${cantidadEnCarrito})` : ', canjear'}`}
             className={`group flex min-h-[72px] w-64 shrink-0 snap-start items-center gap-3 rounded-2xl p-2 pr-3 text-left transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 lg:w-full ${
                 cantidadEnCarrito
                     ? 'bg-primary/10 ring-1 ring-primary/40'
@@ -96,7 +97,7 @@ const ProductoCanjeCard = ({
                     {producto.nombre}
                 </span>
                 <span className="mt-1 block text-xs font-bold tabular-nums text-foreground/70">
-                    {producto.puntosNecesarios} pts
+                    {etiquetaPuntosCanje(producto)}
                 </span>
             </span>
             {cantidadEnCarrito ? (

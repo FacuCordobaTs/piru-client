@@ -253,10 +253,8 @@ export function CheckoutDeliveryGrupal({
   const [tipoPedido, setTipoPedido] = useState<'delivery' | 'takeaway'>(checkoutData?.tipoPedido || 'delivery')
   const [nombre, setNombre] = useState(checkoutData?.nombre || localStorage.getItem('cliente_nombre') || '')
   const [telefono, setTelefono] = useState(checkoutData?.telefono || localStorage.getItem('cliente_telefono') || '')
-  // Con el WhatsApp del local vinculado el celular llega con el mensaje del pedido: sólo se pide si ya
-  // lo teníamos (puntos, direcciones guardadas) para que el cliente pueda corregirlo.
-  const [pedirTelefono] = useState(() => !telefonoPorWhatsapp || Boolean(telefono.trim()))
-  const faltaTelefono = (valor?: string | null) => pedirTelefono && !valor?.trim()
+  // Si ya lo teníamos (puntos, direcciones guardadas) el celular se sigue mostrando para poder corregirlo.
+  const [teniaTelefono] = useState(() => Boolean(telefono.trim()))
   const [direccion, setDireccion] = useState(checkoutData?.direccion || '')
   const [lat, setLat] = useState<number | null>(checkoutData?.lat ?? null)
   const [lng, setLng] = useState<number | null>(checkoutData?.lng ?? null)
@@ -274,9 +272,24 @@ export function CheckoutDeliveryGrupal({
     direccionLat: string | null
     direccionLng: string | null
     direccionCiudad: string | null
+    /** Sus pedidos llegan a un WhatsApp vinculado: el celular sale del mensaje. */
+    whatsappVinculadoPedidos?: boolean
   }>>([])
   const [sucursalSeleccionada, setSucursalSeleccionada] = useState<number | null>(checkoutData?.sucursalId ?? null)
   const [sucursalDelivery, setSucursalDelivery] = useState<number | null>(null)
+  // Con el WhatsApp vinculado el celular llega con el mensaje del pedido. `telefonoPorWhatsapp` = todas
+  // las líneas del local están vinculadas; si no, se decide por la sucursal a la que va el pedido (la
+  // de retiro elegida o la que atiende la dirección), que manda el pedido a su propio WhatsApp.
+  const sucursalDelPedido = tipoPedido === 'delivery'
+    ? sucursalDelivery
+    : (sucursales.length === 1 ? sucursales[0].id : sucursalSeleccionada)
+  const celularPorWhatsapp = telefonoPorWhatsapp || (
+    enviarPedidoWhatsapp && sucursalDelPedido != null &&
+    sucursales.find((s) => s.id === sucursalDelPedido)?.whatsappVinculadoPedidos === true
+  )
+  // Lo que el cliente ya empezó a escribir no desaparece aunque después elija otra sucursal.
+  const pedirTelefono = !celularPorWhatsapp || teniaTelefono || Boolean(telefono.trim())
+  const faltaTelefono = (valor?: string | null) => pedirTelefono && !valor?.trim()
   const [availablePaymentMethods, setAvailablePaymentMethods] = useState<MetodoPublico[]>([])
   const [restauranteData, setRestauranteData] = useState<any>(null)
   const [isLoadingRestaurante, setIsLoadingRestaurante] = useState(false)

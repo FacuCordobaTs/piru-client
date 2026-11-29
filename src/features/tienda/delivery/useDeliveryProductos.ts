@@ -1,6 +1,7 @@
 import { etiquetaVarianteMedallon } from '@/components/CheckoutDeliveryGrupal'
 import type { ProductoTienda } from '../datos'
 import type { Agregado, Variante } from '../producto'
+import { puntosCanje } from '../puntosCanje'
 
 import {
     codigoPromocionalMarketing,
@@ -117,6 +118,10 @@ export function useDeliveryProductos({
             return false
         }
         if (esCanje) {
+            if (puntosCanje(producto, varianteSeleccionada) <= 0) {
+                toast.error('Esta opción no se puede canjear por puntos.')
+                return false
+            }
             if (puntosCliente === null) {
                 setModalPuntosOpen(true)
                 toast.info('Identifícate con tu WhatsApp para canjear tus puntos')
@@ -126,7 +131,7 @@ export function useDeliveryProductos({
                 (puntosCliente || 0) -
                 puntosEnCarrito() -
                 puntosUsadosBeneficios -
-                Number(producto.puntosNecesarios || 0) * cantidad
+                puntosCanje(producto, varianteSeleccionada) * cantidad
             if (puntosRestantes < 0) {
                 toast.error('No tienes suficientes puntos para agregar este producto.')
                 return
@@ -177,7 +182,8 @@ export function useDeliveryProductos({
             agregados: agregados || [],
             nota: nota?.trim() || undefined,
             esCanjePuntos: esCanje,
-            puntosNecesarios: esCanje ? Number(producto.puntosNecesarios) : 0,
+            // El costo puede depender de la variante (puntosCanje.ts); el backend lo vuelve a calcular.
+            puntosNecesarios: esCanje ? puntosCanje(producto, varianteSeleccionada) : 0,
             puntosGanados: esCanje ? 0 : producto.puntosGanados,
         }
 

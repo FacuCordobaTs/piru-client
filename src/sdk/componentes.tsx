@@ -7,6 +7,7 @@
 import { Component, lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { guardarContextoTracking, obtenerVisitorId, obtenerSesionTracking, registrarEventoTrackingUnaVez } from '@/lib/tracking'
 import { formatoPesos } from '@/lib/tienda'
+import { etiquetaPuntosCanje } from '@/features/tienda/puntosCanje'
 import {
     aplicarDemo,
     aplicarEscenario,
@@ -445,7 +446,7 @@ export function PiruCanjes({ titulo = 'Canjeá tus puntos' }: { titulo?: string 
                         {p.fotos[0] && <img src={p.fotos[0]} alt="" />}
                         <div>
                             <strong>{p.nombre}</strong>
-                            <span>{p.puntosNecesarios ? `${p.puntosNecesarios.toLocaleString('es-AR')} puntos` : 'Canje'}</span>
+                            <span>{etiquetaPuntosCanje(p, 'puntos') || 'Canje'}</span>
                         </div>
                     </li>
                 ))}

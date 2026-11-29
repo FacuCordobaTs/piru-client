@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { fotosDeProducto } from '@/lib/fotosProducto'
 
 import type { Agregado, ConfiguracionPuntos, Product, Variante } from '@/features/tienda/producto'
+import { etiquetaPuntosCanje, puntosCanje, variantesCanjeables } from '@/features/tienda/puntosCanje'
 
 interface ProductDetailDrawerProps {
   product: Product | null
@@ -318,7 +319,10 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
 
   // ── Puntos ──
   const esCanje = Boolean(product?.intentandoCanjear || product?.esCanjePuntos)
-  const puntosRequeridos = Number(product?.puntosNecesarios || 0)
+  // El costo puede depender de la variante; en un canje sólo se ofrecen las variantes canjeables.
+  const variantesPrimarias = esCanje ? variantesCanjeables(product, product?.variantes) : (product?.variantes ?? [])
+  const puntosRequeridos = puntosCanje(product, varianteSeleccionada)
+  const textoPuntos = tieneVariantes && !varianteSeleccionada ? etiquetaPuntosCanje(product) : `${puntosRequeridos} pts`
   const puntosDisponibles = product?.puntosDisponiblesUsuario === undefined
     ? undefined
     : Number(product.puntosDisponiblesUsuario)
@@ -675,7 +679,7 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
                                 )}
                                 {esCanje ? (
                                   <p className="text-[22px] font-black text-amber-600 dark:text-amber-400">
-                                    {puntosRequeridos} pts
+                                    {textoPuntos}
                                   </p>
                                 ) : (
                                   <p className={cn('text-[22px] font-black tabular-nums', tieneDescuento ? 'text-emerald-600 dark:text-emerald-400' : TXT_ACENTO)}>
@@ -720,7 +724,7 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
                               )}
                               {esCanje ? (
                                 <p className="text-[22px] font-black text-amber-300 drop-shadow-sm">
-                                  {puntosRequeridos} pts
+                                  {textoPuntos}
                                 </p>
                               ) : (
                                 <p className="text-[22px] font-black tabular-nums text-white drop-shadow-sm">
@@ -795,7 +799,7 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
                                         className="flex flex-col gap-0.5 overflow-y-auto overscroll-contain"
                                         style={{ maxHeight: MAX_VISIBLE_VARIANTS * ROW_H }}
                                       >
-                                        {(stage === 'primary' ? product.variantes! : product.variantesSecundarias!).map((v) => {
+                                        {(stage === 'primary' ? variantesPrimarias : product.variantesSecundarias!).map((v) => {
                                           const sel = (stage === 'primary' ? varianteSeleccionada : varianteSecundariaSeleccionada)?.id === v.id
                                           return (
                                             <button
@@ -811,7 +815,9 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
                                                 <span className={cn('text-[15px]', sel ? cn('font-semibold', TXT_ACENTO) : 'text-muted-foreground')}>
                                                   {stage === 'secondary'
                                                     ? (parseFloat(v.precio) > 0 ? `+$${formatPrecio(parseFloat(v.precio))}` : 'Incluido')
-                                                    : `$${formatPrecio(parseFloat(v.precio))}`}
+                                                    : esCanje
+                                                      ? `${puntosCanje(product, v).toLocaleString('es-AR')} pts`
+                                                      : `$${formatPrecio(parseFloat(v.precio))}`}
                                                 </span>
                                                 {sel && <Check className={cn('h-[18px] w-[18px]', TXT_ACENTO)} />}
                                               </span>

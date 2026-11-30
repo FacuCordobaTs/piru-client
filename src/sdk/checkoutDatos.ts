@@ -15,6 +15,8 @@ export type ItemPedido = {
     agregados: AgregadoPedido[]
     ingredientesExcluidos: number[]
     nota?: string
+    /** Se paga con puntos: el backend lo cobra $0 y descuenta el costo de canje de esa variante. */
+    esCanjePuntos: boolean
 }
 
 /** Traduce el carrito del sitio (IDs y cantidades) al alta pública, con los extras del catálogo. */
@@ -22,7 +24,9 @@ export function itemsParaPedido(lineas: LineaGuardada[], productos: ProductoBase
     const porId = new Map(productos.map((p) => [p.id, p]))
     return lineas.map((linea) => {
         const producto = porId.get(linea.productoId)
-        const agregados = linea.agregados.flatMap((id) => {
+        const esCanjePuntos = linea.canje === true || producto?.soloCanjePuntos === true
+        // Un canje no lleva extras pagos: el backend los regalaría.
+        const agregados = (esCanjePuntos ? [] : linea.agregados).flatMap((id) => {
             const agregado = producto?.agregados.find((a) => a.id === id)
             return agregado ? [{ id: agregado.id, nombre: agregado.nombre, precio: String(agregado.precio) }] : []
         })
@@ -34,8 +38,20 @@ export function itemsParaPedido(lineas: LineaGuardada[], productos: ProductoBase
             agregados,
             ingredientesExcluidos: linea.ingredientesExcluidos,
             ...(linea.nota ? { nota: linea.nota } : {}),
+            esCanjePuntos,
         }
     })
+}
+
+/**
+ * Qué puede canjear el cliente con su saldo: primero los productos del pedido (ya elegidos), después
+ * el descuento y el envío gratis con lo que sobre. `faltan` > 0 bloquea la confirmación.
+ */
+export function puntosDelPedido(saldo: number | null, enProductos: number) {
+    const total = Math.max(0, saldo ?? 0)
+    const libres = Math.max(0, total - enProductos)
+    const faltan = enProductos > 0 ? Math.max(0, enProductos - total) : 0
+    return { libres, faltan }
 }
 
 /** Descuento por puntos, con la misma regla del backend: sobre los ítems y con tope opcional. */

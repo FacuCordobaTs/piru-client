@@ -50,9 +50,9 @@ import {
     obtenerVisitorId,
     registrarEventoTrackingUnaVez,
 } from '@/lib/tracking'
-import { calcularTotalesCheckout, descuentoPuntosCheckout, itemsParaPedido } from './checkoutDatos'
+import { calcularTotalesCheckout, descuentoPuntosCheckout, itemsParaPedido, puntosDelPedido } from './checkoutDatos'
 import { CSS_CHECKOUT } from './checkoutEstilos'
-import { useCarrito, useCheckout, useLocal, useSitio, useTiendaInterna } from './hooks'
+import { consultarPuntos, useCarrito, useCheckout, useLocal, useSitio, useTiendaInterna } from './hooks'
 import type { CheckoutEstilo, CheckoutVariante } from './tipos'
 
 type TipoPedido = 'delivery' | 'takeaway'
@@ -68,6 +68,8 @@ type ExitoItem = {
     agregados: { id: number; nombre: string; precio: string }[]
     sin: string[]
     nota: string | null
+    /** Puntos que usó la línea si fue un canje. */
+    puntosCanje?: number
 }
 
 type Exito = {
@@ -175,6 +177,63 @@ function iconoMetodo(id: string) {
 const metodoEsMercadoPago = (id: string) => id.startsWith('mercadopago')
 const metodoEsTransferencia = (id: string) => id === 'manual_transfer' || id.startsWith('transferencia_automatica')
 
+/** Normaliza el método al id que entiende `buildWhatsappOrderMessage` (acepta también los nombres viejos). */
+function metodoParaWhatsapp(exito: Exito) {
+    const metodo = exito.metodoPago
+    if (metodo === 'efectivo') return 'cash'
+    if (metodo === 'mercadopago') return 'mercadopago_bricks'
+    if (metodo === 'transferencia')
+        return exito.aliasDinamico || exito.cvuDinamico ? 'transferencia_automatica_cucuru' : 'manual_transfer'
+    return metodo
+}
+
+/**
+ * Link de WhatsApp con el detalle del pedido para el local. Va directo a `api.whatsapp.com`
+ * (sin el salto de wa.me, que en WhatsApp Desktop degrada caracteres Unicode).
+ */
+function hrefWhatsappPedido(
+    exito: Exito,
+    telefono: string,
+    local: { nombre?: string | null; direccion?: string | null },
+    mercadoPagoCheckoutUrl?: string
+): string | null {
+    if (telefono.length < 8) return null
+    const mensaje = buildWhatsappOrderMessage(
+        {
+            pedidoId: exito.pedidoId,
+            tipoPedido: exito.tipoPedido,
+            total: exito.total,
+            montoDescuento: exito.descuento,
+            deliveryFee: exito.deliveryFee,
+            metodoPago: exito.metodoPago,
+            aliasDinamico: exito.aliasDinamico,
+            cvuDinamico: exito.cvuDinamico,
+            horarioProgramado: exito.horario,
+            direccion: exito.direccion || '',
+            nombreCliente: exito.nombreCliente || '',
+            ...(mercadoPagoCheckoutUrl ? { mercadoPagoCheckoutUrl } : {}),
+            items: exito.items.map((item) => ({
+                nombre: item.nombre,
+                precio: String(item.precio),
+                cantidad: item.cantidad,
+                agregados: item.agregados,
+                ingredientesExcluidosNombres: item.sin,
+                nota: item.nota,
+            })),
+        },
+        {
+            restaurantName: local.nombre,
+            restaurantDireccion: local.direccion,
+            effectiveMetodo: metodoParaWhatsapp(exito),
+            transferenciaAlias: exito.transferenciaAlias,
+        }
+    )
+    const url = new URL('https://api.whatsapp.com/send')
+    url.searchParams.set('phone', telefono)
+    url.searchParams.set('text', mensaje)
+    return url.toString()
+}
+
 function useBloqueoDeScroll(activo: boolean) {
     useEffect(() => {
         if (!activo) return
@@ -262,6 +321,9 @@ export function PiruCheckout({
     const sucursales = useMemo(() => datosCheckout?.sucursales ?? [], [datosCheckout?.sucursales])
     const franjas = useMemo(() => datosCheckout?.franjas ?? [], [datosCheckout?.franjas])
     const metodos = useMemo(() => local?.metodosPago ?? [], [local?.metodosPago])
+    // Sin Avisos automáticos el pedido lo manda el cliente desde su WhatsApp: el mismo botón
+    // crea el pedido y abre WhatsApp, como la tienda estándar.
+    const enviarPorWhatsapp = datosCheckout?.avisosWhatsappClienteEnabled === false
 
     useBloqueoDeScroll(abierto)
 
@@ -273,6 +335,13 @@ export function PiruCheckout({
         setLat((valor) => valor ?? demoDireccion.lat)
         setLng((valor) => valor ?? demoDireccion.lng)
     }, [demo, demoDireccion])
+
+    // Si el cliente ya dijo su celular para ver sus puntos, el checkout lo trae puesto.
+    useEffect(() => {
+        if (!abierto || demo) return
+        const guardado = tienda.get().cliente?.telefono
+        if (guardado) setTelefono((valor) => (valor.trim() ? valor : guardado))
+    }, [abierto, demo, tienda])
 
     // El checkout existe en la página: `carrito.checkout()` lo abre en vez de navegar
     // al checkout de la tienda estándar.
@@ -493,7 +562,9 @@ export function PiruCheckout({
         }
     }, [idExito, tipoExito, estadoExito, config.api, preview])
 
-    const puntosActuales = puntos ?? 0
+    // Los canjes de productos del pedido van primero; el envío y el descuento usan lo que sobra.
+    const puntosCanjes = carrito.puntos
+    const { libres: puntosActuales, faltan: faltanPuntos } = puntosDelPedido(puntos, puntosCanjes)
     const costoEnvio = configPuntos?.puntosEnvioGratis ?? 0
     const costoDescuento = configPuntos?.descuentoPuntosCosto ?? 0
     const descuentoHabilitado =
@@ -663,6 +734,19 @@ export function PiruCheckout({
                 setError('Completá tu nombre y un celular válido.')
                 return false
             }
+            // Los canjes se pagan con los puntos de este celular: tienen que alcanzar.
+            if (puntosCanjes > 0 && !demo && !preview) {
+                if (buscandoPuntos || puntos === null) {
+                    setError('Estamos buscando tus puntos. Probá en un segundo.')
+                    return false
+                }
+                if (faltanPuntos > 0) {
+                    setError(
+                        `Con este celular tenés ${puntos.toLocaleString('es-AR')} puntos y los canjes del pedido usan ${puntosCanjes.toLocaleString('es-AR')}. Sacá un canje o usá el celular con el que sumaste.`
+                    )
+                    return false
+                }
+            }
         }
         if (clave === 'ubicacion') {
             if (tipoPedido === 'delivery') {
@@ -801,7 +885,7 @@ export function PiruCheckout({
                             }),
                             nota: cruda?.nota ?? null,
                             puntosGanados: producto?.puntosGanados ?? 0,
-                            esCanjePuntos: producto?.soloCanjePuntos ?? false,
+                            esCanjePuntos: linea.canje || (producto?.soloCanjePuntos ?? false),
                         }
                     }),
                     {
@@ -914,6 +998,7 @@ export function PiruCheckout({
                         subtotal: linea.subtotal,
                         opciones: linea.opciones,
                         imagenUrl: linea.imagenUrl,
+                        ...(linea.canje ? { puntosCanje: linea.puntos } : {}),
                         agregados,
                         sin,
                         nota: cruda?.nota ?? null,
@@ -945,6 +1030,8 @@ export function PiruCheckout({
             }
             setExito(exitoNuevo)
             guardarExito(config.username, exitoNuevo)
+            // El saldo cambió (canjes y puntos ganados): el cliente queda identificado con este celular.
+            if (local?.sistemaPuntos) void consultarPuntos(tienda, soloDigitos(telefono))
             tienda.set({ lineas: [], checkoutAbierto: true, submitting: false })
             registrarEventoTrackingUnaVez(
                 config.restauranteId,
@@ -959,12 +1046,42 @@ export function PiruCheckout({
                     cantidadItems: carrito.lines.length,
                 }
             )
+            if (enviarPorWhatsapp && (await abrirWhatsapp(exitoNuevo))) return
             if (metodoEsMercadoPago(exitoNuevo.metodoPago)) await irAPagar(pedidoId)
         } catch {
             setError('Ocurrió un error al enviar el pedido. Probá de nuevo.')
         } finally {
             setEnviando(false)
         }
+    }
+
+    /** Lleva al cliente a WhatsApp con el pedido ya creado. Devuelve false si no se pudo armar el envío. */
+    async function abrirWhatsapp(pedido: Exito): Promise<boolean> {
+        const telefono = soloDigitos(
+            pedido.whatsappDestino || datosCheckout?.comprobantesWhatsapp || local?.telefono || ''
+        )
+        let mercadoPagoUrl: string | undefined
+        if (pedido.metodoPago === 'mercadopago_checkout') {
+            try {
+                const res = await fetch(`${config.api}/mp/crear-preferencia-externo`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        pedidoId: pedido.pedidoId,
+                        returnUrl: `${window.location.origin}${window.location.pathname}`,
+                    }),
+                })
+                const data = await res.json()
+                if (!res.ok || !data?.success || !data.url_pago) return false
+                mercadoPagoUrl = String(data.url_pago)
+            } catch {
+                return false
+            }
+        }
+        const href = hrefWhatsappPedido(pedido, telefono, { nombre: local?.nombre, direccion: local?.direccion }, mercadoPagoUrl)
+        if (!href) return false
+        window.location.assign(href)
+        return true
     }
 
     async function irAPagar(pedidoId: number) {
@@ -1443,11 +1560,21 @@ export function PiruCheckout({
                 </div>
             )}
 
-            {configPuntos && (puntos !== null || buscandoPuntos) && (
+            {configPuntos && (puntos !== null || buscandoPuntos || puntosCanjes > 0) && (
                 <div className="piru-checkout-pago">
                     <strong>
-                        <Sparkles size={15} aria-hidden /> Tus puntos: {buscandoPuntos ? '…' : puntosActuales}
+                        <Sparkles size={15} aria-hidden /> Tus puntos: {buscandoPuntos ? '…' : (puntos ?? 0).toLocaleString('es-AR')}
                     </strong>
+                    {puntosCanjes > 0 && (
+                        <p className={faltanPuntos > 0 && !buscandoPuntos && puntos !== null ? 'piru-checkout-aviso' : undefined}>
+                            Canjes del pedido: {puntosCanjes.toLocaleString('es-AR')} pts
+                            {!buscandoPuntos && puntos !== null
+                                ? faltanPuntos > 0
+                                    ? ` · te faltan ${faltanPuntos.toLocaleString('es-AR')}`
+                                    : ` · te quedan ${puntosActuales.toLocaleString('es-AR')}`
+                                : ''}
+                        </p>
+                    )}
                     {configPuntos.permiteCanjeEnvioGratis && tipoPedido === 'delivery' && feeBase > 0 && (
                         <button
                             type="button"
@@ -1589,44 +1716,13 @@ export function PiruCheckout({
     const telefonoWhatsapp = soloDigitos(
         exito?.whatsappDestino || datosCheckout?.comprobantesWhatsapp || local?.telefono || ''
     )
-    const orderInfoWhatsapp = exito
-        ? {
-              pedidoId: exito.pedidoId,
-              tipoPedido: exito.tipoPedido,
-              total: exito.total,
-              montoDescuento: exito.descuento,
-              deliveryFee: exito.deliveryFee,
-              metodoPago: exito.metodoPago,
-              aliasDinamico: exito.aliasDinamico,
-              cvuDinamico: exito.cvuDinamico,
-              horarioProgramado: exito.horario,
-              direccion: exito.direccion || '',
-              nombreCliente: exito.nombreCliente || '',
-              items: exito.items.map((item) => ({
-                  nombre: item.nombre,
-                  precio: String(item.precio),
-                  cantidad: item.cantidad,
-                  agregados: item.agregados,
-                  ingredientesExcluidosNombres: item.sin,
-                  nota: item.nota,
-              })),
-          }
+    const whatsappHref = exito
+        ? hrefWhatsappPedido(exito, telefonoWhatsapp, { nombre: local?.nombre, direccion: local?.direccion })
         : null
-    const whatsappHref =
-        orderInfoWhatsapp && telefonoWhatsapp
-            ? `https://api.whatsapp.com/send?phone=${telefonoWhatsapp}&text=${encodeURIComponent(
-                  buildWhatsappOrderMessage(orderInfoWhatsapp, {
-                      restaurantName: local?.nombre,
-                      restaurantDireccion: local?.direccion,
-                      effectiveMetodo: exito?.metodoPago || '',
-                      transferenciaAlias: exito?.transferenciaAlias,
-                  })
-              )}`
-            : null
+    const botonWhatsapp = enviarPorWhatsapp && !demo && (!enPasos || paso === pasos.length - 1)
     const mostrarWhatsapp =
         Boolean(whatsappHref) &&
-        (datosCheckout?.avisosWhatsappClienteEnabled === false ||
-            metodoEsTransferencia(exito?.metodoPago ?? ''))
+        (enviarPorWhatsapp || metodoEsTransferencia(exito?.metodoPago ?? ''))
 
     return (
         <div
@@ -1745,16 +1841,22 @@ export function PiruCheckout({
                         </div>
                         <button
                             type="button"
-                            className="piru-checkout-boton"
+                            className={`piru-checkout-boton${botonWhatsapp ? ' whatsapp' : ''}`}
                             onClick={() => (enPasos ? avanzar() : void confirmar())}
                             disabled={enviando || verificandoZona}
                         >
-                            {enviando && <Loader2 className="piru-checkout-spin" size={18} />}
+                            {enviando ? (
+                                <Loader2 className="piru-checkout-spin" size={18} />
+                            ) : (
+                                botonWhatsapp && <MessageCircle size={18} aria-hidden />
+                            )}
                             {enviando
                                 ? 'Enviando pedido…'
                                 : enPasos && paso < pasos.length - 1
                                   ? 'Siguiente'
-                                  : estilo?.textoConfirmar || 'Confirmar pedido'}
+                                  : botonWhatsapp
+                                    ? 'Enviar pedido al WhatsApp'
+                                    : estilo?.textoConfirmar || 'Confirmar pedido'}
                         </button>
                     </div>
                 )}
@@ -1838,7 +1940,9 @@ function Exito({
                                     </strong>
                                     {item.opciones.length > 0 && <small>{item.opciones.join(' · ')}</small>}
                                 </div>
-                                <span className="piru-checkout-lineas-precio">{formatoPesos(item.subtotal)}</span>
+                                <span className="piru-checkout-lineas-precio">
+                                    {item.puntosCanje ? `${item.puntosCanje.toLocaleString('es-AR')} pts` : formatoPesos(item.subtotal)}
+                                </span>
                             </li>
                         ))}
                     </ul>

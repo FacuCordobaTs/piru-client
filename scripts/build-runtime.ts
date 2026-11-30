@@ -7,7 +7,8 @@
  *   bun scripts/build-runtime.ts            → dist-runtime/v1/*
  *
  * Además copia el runtime a `../sitios/public/_piru/runtime/v1/` (la vista previa del editor lo carga
- * desde pages.piru.app) y los tipos a `../sitios/src/generado/` y
+ * desde pages.piru.app), reescribe `../sitios/public/_piru/preview.html` con el hash de cada módulo
+ * en la URL (como hace el Worker en los sitios publicados) y los tipos a `../sitios/src/generado/` y
  * `../backend/src/lib/sitios-sdk-tipos.generado.ts` (la guía), si esas carpetas existen. Un mismo
  * build alimenta R2, el editor y la guía: no se desincronizan.
  */
@@ -201,6 +202,7 @@ async function main() {
         rmSync(destino, { recursive: true, force: true })
         mkdirSync(destino, { recursive: true })
         cpSync(salida, destino, { recursive: true })
+        writeFileSync(path.join(sitios, 'public/_piru/preview.html'), htmlVistaPrevia(hashes))
         mkdirSync(path.join(sitios, 'src/generado'), { recursive: true })
         writeFileSync(path.join(sitios, 'src/generado/piru-tienda.d.ts'), dts)
         console.log('  → copiado a sitios/')
@@ -214,6 +216,48 @@ async function main() {
         console.log('  → tipos copiados a backend/')
     }
     rmSync(temporal, { recursive: true, force: true })
+}
+
+/**
+ * La página de la vista previa del editor (`pages.piru.app/_piru/preview`). Cada módulo va con su
+ * hash (`?h=`): Cloudflare guarda los `.js` del runtime hasta 4 horas aunque `_headers` diga menos,
+ * y con la URL fija el editor seguía cargando el runtime anterior después de un deploy. El HTML no
+ * se cachea (`max-age=0`), así que un runtime nuevo se ve en la próxima carga del editor.
+ */
+export function htmlVistaPrevia(hashes: Record<string, string>): string {
+    const rt = (archivo: string) => {
+        const hash = hashes[archivo]
+        if (!hash) throw new Error(`Falta el hash de ${archivo} para la vista previa`)
+        return `/_piru/runtime/${RUNTIME_VERSION}/${archivo}?h=${hash}`
+    }
+    const imports = {
+        react: rt('react.js'),
+        'react/jsx-runtime': rt('react-jsx-runtime.js'),
+        'react-dom': rt('react-dom.js'),
+        'react-dom/client': rt('react-dom-client.js'),
+        'motion/react': rt('motion.js'),
+        'react-router': rt('react-router.js'),
+        '@piru/tienda': rt('sdk.js'),
+        '@piru/demo': rt('demo.js'),
+        'lucide-react': rt('lucide.js'),
+    }
+    return [
+        '<!doctype html>',
+        '<html lang="es">',
+        '<head>',
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        '<title>Vista previa</title>',
+        `<script type="importmap">${JSON.stringify({ imports })}</script>`,
+        '<style>html,body{margin:0}</style>',
+        '</head>',
+        '<body>',
+        '<div id="root"></div>',
+        `<script type="module" src="${rt('preview.js')}"></script>`,
+        '</body>',
+        '</html>',
+        '',
+    ].join('\n')
 }
 
 /** `tipos.ts` → `declare module '@piru/tienda' { … }` con un `export const` por miembro de `ApiTienda`. */

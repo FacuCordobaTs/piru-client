@@ -14,14 +14,15 @@ import {
     campanaDeEjemplo,
     claveLinea,
     normalizarTienda,
+    puntosCanjeProducto,
     validarItem,
     type ProductoBase,
     type RespuestaTienda,
 } from './datos'
 import { CSS_RUNTIME } from './estilos'
-import { ContextoTienda, agregarItem, linksDe, useCarta, useTiendaInterna } from './hooks'
+import { ContextoTienda, agregarItem, consultarPuntos, linksDe, useCarta, usePuntos, useTiendaInterna } from './hooks'
 import type { Tienda } from './store'
-import type { Campana, Escenario } from './tipos'
+import type { Campana, Escenario, ItemCarrito } from './tipos'
 
 /** La demo (`?demo`) se descarga sólo cuando el HTML la pidió; si falla, el sitio sigue igual. */
 const PiruDemo = lazy(() => import('@piru/demo').catch(() => ({ default: () => null })))
@@ -250,18 +251,32 @@ function PiruAviso() {
 export function PiruProductSheet() {
     const tienda = useTiendaInterna()
     const [hoja, setHoja] = useState(tienda.get().hoja)
-    useEffect(() => tienda.subscribe(() => setHoja(tienda.get().hoja)), [tienda])
+    const [canje, setCanje] = useState(tienda.get().hojaCanje)
+    useEffect(
+        () =>
+            tienda.subscribe(() => {
+                setHoja(tienda.get().hoja)
+                setCanje(tienda.get().hojaCanje)
+            }),
+        [tienda]
+    )
     const carta = useCarta()
-    const producto = hoja === null ? null : (carta.productos.find((p) => p.id === hoja) ?? null)
+    const producto = hoja === null ? null : (carta.productos.find((p) => p.id === hoja) ?? carta.canjes.find((p) => p.id === hoja) ?? null)
+    const cerrar = useMemo(() => () => tienda.set({ hoja: null, hojaCanje: false }), [tienda])
     if (!producto) return null
-    return <Hoja key={producto.id} producto={producto} cerrar={() => tienda.set({ hoja: null })} />
+    return <Hoja key={`${producto.id}-${canje ? 'canje' : 'venta'}`} producto={producto} canje={canje || producto.soloCanjePuntos} cerrar={cerrar} />
 }
 
-function Hoja({ producto, cerrar }: { producto: ProductoBase; cerrar: () => void }) {
+const pts = (n: number) => `${n.toLocaleString('es-AR')} pts`
+
+function Hoja({ producto, canje, cerrar }: { producto: ProductoBase; canje: boolean; cerrar: () => void }) {
     const tienda = useTiendaInterna()
+    const puntos = usePuntos()
     const titulo = useId()
     const dialogo = useRef<HTMLDivElement>(null)
-    const [variante, setVariante] = useState<number | undefined>(producto.variantes.length === 1 ? producto.variantes[0].id : undefined)
+    // En un canje sólo se ofrecen las variantes que se canjean; si hay una sola, ya queda elegida.
+    const variantesHoja = canje ? producto.variantes.filter((v) => puntosCanjeProducto(producto, v.id) > 0) : producto.variantes
+    const [variante, setVariante] = useState<number | undefined>(variantesHoja.length === 1 ? variantesHoja[0].id : undefined)
     const [secundaria, setSecundaria] = useState<number | undefined>(
         producto.variantesSecundarias.length === 1 ? producto.variantesSecundarias[0].id : undefined
     )
@@ -299,8 +314,19 @@ function Hoja({ producto, cerrar }: { producto: ProductoBase; cerrar: () => void
         }
     }, [cerrar])
 
-    const item = { productoId: producto.id, cantidad, varianteId: variante, varianteSecundariaId: secundaria, agregados, ingredientesExcluidos: sin, nota }
-    const validacion = validarItem(producto, item)
+    const item = {
+        productoId: producto.id,
+        cantidad,
+        varianteId: variante,
+        varianteSecundariaId: secundaria,
+        agregados: canje ? [] : agregados,
+        ingredientesExcluidos: sin,
+        nota,
+        ...(canje ? { canje: true } : {}),
+    }
+    const validacion = validarItem(producto, item, puntos.habilitado)
+    const costoUnidad = canje ? puntosCanjeProducto(producto, variante) : 0
+    const faltan = canje && puntos.disponibles !== null ? Math.max(0, costoUnidad * cantidad - puntos.disponibles) : 0
     const unitario = useMemo(() => {
         const base =
             (producto.variantes.find((v) => v.id === variante)?.precio ?? producto.precio) +
@@ -316,10 +342,24 @@ function Hoja({ producto, cerrar }: { producto: ProductoBase; cerrar: () => void
         if (!validacion.ok) return
         const resultado = agregarItem(tienda, item)
         if (resultado.ok) {
-            tienda.avisar(`${producto.nombre} agregado al pedido`, 'ok')
+            tienda.avisar(canje ? `Canje sumado: ${producto.nombre}` : `${producto.nombre} agregado al pedido`, 'ok')
             cerrar()
+        } else if (resultado.reason === 'identificar') {
+            // La hoja "Mis puntos" toma el canje pendiente: ésta se cierra.
+            tienda.set({ hoja: null, hojaCanje: false })
         }
     }
+    const textoBoton = !producto.disponible
+        ? 'No disponible'
+        : local?.pausado
+          ? 'Cerrado'
+          : canje
+            ? puntos.saldo === null
+              ? 'Canjear con mis puntos'
+              : faltan > 0
+                ? `Te faltan ${pts(faltan)}`
+                : 'Canjear'
+            : 'Agregar'
 
     const alternar = (lista: number[], valor: number) => (lista.includes(valor) ? lista.filter((x) => x !== valor) : [...lista, valor])
 
@@ -334,19 +374,41 @@ function Hoja({ producto, cerrar }: { producto: ProductoBase; cerrar: () => void
                     <div className="piru-hoja-cuerpo">
                         <h2 id={titulo}>{producto.nombre}</h2>
                         {producto.descripcion && <p className="piru-hoja-desc">{producto.descripcion}</p>}
+                        {canje && (
+                            <p className="piru-hoja-canje">
+                                <span>Canje con puntos</span>
+                                {puntos.disponibles === null ? (
+                                    <button type="button" onClick={() => puntos.identificar()}>
+                                        Ver mis puntos
+                                    </button>
+                                ) : (
+                                    <strong>Tenés {pts(puntos.disponibles)}</strong>
+                                )}
+                            </p>
+                        )}
                         {producto.variantes.length === 0 && (
                             <div className="piru-hoja-precio">
-                                {formatoPesos(producto.precioFinal)}
-                                {producto.descuento > 0 && <s>{formatoPesos(producto.precio)}</s>}
+                                {canje ? (
+                                    pts(costoUnidad)
+                                ) : (
+                                    <>
+                                        {formatoPesos(producto.precioFinal)}
+                                        {producto.descuento > 0 && <s>{formatoPesos(producto.precio)}</s>}
+                                    </>
+                                )}
                             </div>
                         )}
-                        {producto.variantes.length > 0 && (
+                        {variantesHoja.length > 0 && (
                             <Grupo titulo={producto.opciones.tituloVariantes} obligatorio>
-                                {producto.variantes.map((v) => (
+                                {variantesHoja.map((v) => (
                                     <label className="piru-opcion" key={v.id}>
                                         <input type="radio" name={`${titulo}-v`} checked={variante === v.id} onChange={() => setVariante(v.id)} />
                                         <span>{v.nombre}</span>
-                                        <em>{formatoPesos(producto.descuento > 0 ? v.precio * (1 - producto.descuento / 100) : v.precio)}</em>
+                                        <em>
+                                            {canje
+                                                ? pts(puntosCanjeProducto(producto, v.id))
+                                                : formatoPesos(producto.descuento > 0 ? v.precio * (1 - producto.descuento / 100) : v.precio)}
+                                        </em>
                                     </label>
                                 ))}
                             </Grupo>
@@ -372,7 +434,8 @@ function Hoja({ producto, cerrar }: { producto: ProductoBase; cerrar: () => void
                                 ))}
                             </Grupo>
                         )}
-                        {[
+                        {/* Los extras pagos no van en un canje: se piden aparte. */}
+                        {!canje && [
                             [producto.agregadosPrimarios, producto.opciones.tituloAgregadosPrimarios] as const,
                             [producto.agregadosSecundarios, producto.opciones.tituloAgregadosSecundarios] as const,
                         ].map(([lista, nombre], i) =>
@@ -410,9 +473,9 @@ function Hoja({ producto, cerrar }: { producto: ProductoBase; cerrar: () => void
                             +
                         </button>
                     </div>
-                    <button type="button" className="piru-boton" onClick={confirmar} disabled={!!bloqueado}>
-                        <span>{!producto.disponible ? 'No disponible' : local?.pausado ? 'Cerrado' : 'Agregar'}</span>
-                        <span>{formatoPesos(unitario.final * cantidad)}</span>
+                    <button type="button" className="piru-boton" onClick={confirmar} disabled={!!bloqueado || faltan > 0}>
+                        <span>{textoBoton}</span>
+                        <span>{canje ? (costoUnidad > 0 ? pts(costoUnidad * cantidad) : '') : formatoPesos(unitario.final * cantidad)}</span>
                     </button>
                 </div>
             </div>
@@ -432,27 +495,196 @@ function Grupo({ titulo, obligatorio, children }: { titulo: string; obligatorio?
     )
 }
 
-/** Bloque de canjes de puntos (opcional). Los canjes se eligen en el checkout con el saldo real. */
+/** Bloque de canjes de puntos (opcional): los productos sólo de canje, que se suman con un toque. */
 export function PiruCanjes({ titulo = 'Canjeá tus puntos' }: { titulo?: string }) {
     const { canjes } = useCarta()
+    const puntos = usePuntos()
     if (!canjes.length) return null
     return (
         <section className="piru-canjes" aria-label={titulo}>
             <h2>{titulo}</h2>
-            <p>Sumás puntos con cada pedido. Los canjeás al finalizar la compra.</p>
+            <p>
+                {puntos.disponibles === null ? 'Sumás puntos con cada pedido y los canjeás acá.' : `Tenés ${pts(puntos.disponibles)} para canjear.`}
+            </p>
             <ul>
                 {canjes.map((p) => (
                     <li key={p.id}>
-                        {p.fotos[0] && <img src={p.fotos[0]} alt="" />}
-                        <div>
-                            <strong>{p.nombre}</strong>
-                            <span>{etiquetaPuntosCanje(p, 'puntos') || 'Canje'}</span>
-                        </div>
+                        <button type="button" onClick={() => p.canjear()} disabled={!p.canjeable}>
+                            {p.fotos[0] && <img src={p.fotos[0]} alt="" />}
+                            <div>
+                                <strong>{p.nombre}</strong>
+                                <span>{etiquetaPuntosCanje(p, 'puntos') || 'Canje'}</span>
+                            </div>
+                        </button>
                     </li>
                 ))}
             </ul>
         </section>
     )
+}
+
+/**
+ * "Mis puntos": el cliente pone su celular y ve su saldo. Es del runtime porque el celular es un dato
+ * del comprador (el sitio sólo recibe el saldo). Si se abrió por un canje, lo suma al confirmar.
+ */
+function PiruPuntosSheet() {
+    const tienda = useTiendaInterna()
+    const [hoja, setHoja] = useState(tienda.get().hojaPuntos)
+    useEffect(() => tienda.subscribe(() => setHoja(tienda.get().hojaPuntos)), [tienda])
+    if (!hoja) return null
+    return <HojaPuntos pendiente={hoja.pendiente} cerrar={() => tienda.set({ hojaPuntos: null })} />
+}
+
+function HojaPuntos({ pendiente, cerrar }: { pendiente: ItemCarrito | null; cerrar: () => void }) {
+    const tienda = useTiendaInterna()
+    const puntos = usePuntos()
+    const titulo = useId()
+    const dialogo = useRef<HTMLDivElement>(null)
+    const entrada = useRef<HTMLInputElement>(null)
+    const cliente = tienda.get().cliente
+    const [telefono, setTelefono] = useState('')
+    const [cambiando, setCambiando] = useState(!cliente || cliente.puntos === null)
+    const [error, setError] = useState<string | null>(null)
+    const pendienteNombre = pendiente
+        ? (tienda.get().datos?.productos.find((p) => p.id === pendiente.productoId) ??
+              tienda.get().datos?.canjes.find((p) => p.id === pendiente.productoId))?.nombre
+        : null
+
+    useEffect(() => {
+        const anterior = document.activeElement as HTMLElement | null
+        const scroll = document.body.style.overflow
+        document.body.style.overflow = 'hidden'
+        ;(entrada.current ?? dialogo.current)?.focus()
+        const tecla = (e: KeyboardEvent) => e.key === 'Escape' && cerrar()
+        window.addEventListener('keydown', tecla)
+        return () => {
+            window.removeEventListener('keydown', tecla)
+            document.body.style.overflow = scroll
+            anterior?.focus?.()
+        }
+    }, [cerrar])
+
+    // Sin <form>: la vista previa corre en un iframe sandbox sin `allow-forms`, donde el navegador
+    // bloquea el submit sin avisar. El botón y Enter llaman a esto directo.
+    const consultar = async () => {
+        if (puntos.consultando) return
+        const digitos = telefono.replace(/\D/g, '')
+        if (digitos.length < 8) return setError('Escribí tu celular con característica, sin el 0 ni el 15.')
+        setError(null)
+        // Otro celular: los canjes que ya estaban eran del saldo anterior.
+        const anterior = tienda.get().cliente?.telefono
+        const saldo = await consultarPuntos(tienda, digitos)
+        if (saldo === null) return setError('No pudimos ver tus puntos. Probá de nuevo en un ratito.')
+        if (anterior && anterior !== digitos) tienda.set({ lineas: tienda.get().lineas.filter((l) => !l.canje) })
+        setCambiando(false)
+        if (pendiente) {
+            const resultado = agregarItem(tienda, pendiente)
+            if (resultado.ok) {
+                tienda.avisar(`Canje sumado${pendienteNombre ? `: ${pendienteNombre}` : ''}`, 'ok')
+                cerrar()
+            }
+        }
+    }
+
+    const restan = pendiente && puntos.disponibles !== null && tienda.get().datos
+        ? (() => {
+              const producto =
+                  tienda.get().datos!.productos.find((p) => p.id === pendiente.productoId) ??
+                  tienda.get().datos!.canjes.find((p) => p.id === pendiente.productoId)
+              const costo = producto ? puntosCanjeProducto(producto, pendiente.varianteId) * (pendiente.cantidad ?? 1) : 0
+              return Math.max(0, costo - puntos.disponibles)
+          })()
+        : 0
+
+    return (
+        <div className="piru-velo" onClick={(e) => e.target === e.currentTarget && cerrar()}>
+            <div className="piru-hoja piru-hoja-puntos" role="dialog" aria-modal="true" aria-labelledby={titulo} ref={dialogo} tabIndex={-1}>
+                <button type="button" className="piru-cerrar" onClick={cerrar} aria-label="Cerrar">
+                    ×
+                </button>
+                <div className="piru-hoja-cuerpo">
+                    <h2 id={titulo}>Mis puntos</h2>
+                    {cambiando ? (
+                        <div className="piru-puntos-form">
+                            <p className="piru-hoja-desc">
+                                {pendienteNombre
+                                    ? `Para canjear ${pendienteNombre}, decinos tu celular: es el mismo con el que pedís.`
+                                    : 'Poné el celular con el que pedís y te mostramos tus puntos.'}
+                            </p>
+                            <label htmlFor={`${titulo}-tel`}>Celular</label>
+                            <input
+                                id={`${titulo}-tel`}
+                                ref={entrada}
+                                type="tel"
+                                inputMode="tel"
+                                autoComplete="tel"
+                                placeholder="342 555 0000"
+                                value={telefono}
+                                onChange={(e) => setTelefono(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault()
+                                        void consultar()
+                                    }
+                                }}
+                                aria-invalid={error ? true : undefined}
+                                aria-describedby={error ? `${titulo}-error` : undefined}
+                            />
+                            {error && (
+                                <p className="piru-falta" id={`${titulo}-error`} role="alert">
+                                    {error}
+                                </p>
+                            )}
+                            <button type="button" className="piru-boton piru-boton-centro" onClick={() => void consultar()} disabled={puntos.consultando}>
+                                {puntos.consultando ? 'Buscando…' : pendiente ? 'Ver mis puntos y canjear' : 'Ver mis puntos'}
+                            </button>
+                        </div>
+                    ) : (
+                        <div className="piru-puntos-saldo" aria-live="polite">
+                            <p className="piru-puntos-numero">
+                                <strong>{(puntos.saldo ?? 0).toLocaleString('es-AR')}</strong>
+                                <span>puntos</span>
+                            </p>
+                            {puntos.enPedido > 0 && <p className="piru-hoja-desc">{pts(puntos.enPedido)} ya están en canjes de este pedido.</p>}
+                            {restan > 0 && <p className="piru-falta">Para ese canje te faltan {pts(restan)}. ¡Seguí sumando!</p>}
+                            {(puntos.saldo ?? 0) === 0 && <p className="piru-hoja-desc">Todavía no tenés puntos: los sumás con cada pedido.</p>}
+                            <button type="button" className="piru-boton piru-boton-centro" onClick={cerrar}>
+                                Listo
+                            </button>
+                            <button
+                                type="button"
+                                className="piru-enlace"
+                                onClick={() => {
+                                    setTelefono('')
+                                    setCambiando(true)
+                                }}
+                            >
+                                No es mi celular
+                            </button>
+                        </div>
+                    )}
+                </div>
+            </div>
+        </div>
+    )
+}
+
+/** Con un celular guardado en este dispositivo, el saldo se vuelve a consultar al cargar la tienda. */
+function useSaldoGuardado(tienda: Tienda) {
+    const [listo, setListo] = useState(false)
+    useEffect(
+        () =>
+            tienda.subscribe(() => {
+                const e = tienda.get()
+                if (!listo && e.estado === 'listo') setListo(true)
+            }),
+        [tienda, listo]
+    )
+    useEffect(() => {
+        const { cliente, datos } = tienda.get()
+        if (!listo || !cliente || cliente.puntos !== null || !datos?.local.sistemaPuntos) return
+        void consultarPuntos(tienda, cliente.telefono)
+    }, [tienda, listo])
 }
 
 /** Raíz del runtime: monta la página del sitio con todo lo obligatorio alrededor. */
@@ -468,6 +700,7 @@ export function PiruSiteRoot({
     onError?: (e: Error) => void
 }) {
     useCargarDatos(tienda, preview)
+    useSaldoGuardado(tienda)
     const acento = useAcento(tienda)
     const demo = tienda.get().config.demo === true
     return (
@@ -478,6 +711,7 @@ export function PiruSiteRoot({
             </PiruErrorBoundary>
             <PiruFooter />
             <PiruProductSheet />
+            <PiruPuntosSheet />
             <PiruAviso />
             {demo && (
                 <Suspense fallback={null}>

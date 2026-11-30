@@ -7,12 +7,14 @@ import {
     lineasCarrito,
     motivoBloqueo,
     normalizarTienda,
+    puntosCanjeProducto,
+    sinClave,
     validarItem,
     type RespuestaTienda,
 } from '../src/sdk/datos'
 import { hidratarCarrito } from '../src/features/tienda/carritoPaginas'
 import type { ProductoTienda } from '../src/features/tienda/datos'
-import { calcularTotalesCheckout, descuentoPuntosCheckout, itemsParaPedido } from '../src/sdk/checkoutDatos'
+import { calcularTotalesCheckout, descuentoPuntosCheckout, itemsParaPedido, puntosDelPedido } from '../src/sdk/checkoutDatos'
 
 const respuesta = (): RespuestaTienda => ({
     restaurante: {
@@ -130,6 +132,77 @@ describe('carrito del SDK', () => {
     })
 })
 
+describe('canje de productos con puntos', () => {
+    // La Doble se canjea: Simple con el costo del producto (900), Doble con costo propio (1200).
+    const conPuntos = (): RespuestaTienda => {
+        const r = respuesta()
+        r.restaurante.sistemaPuntos = true
+        r.productos = r.productos.map((p) =>
+            p.id === 2
+                ? {
+                      ...p,
+                      puntosNecesarios: '900',
+                      variantes: [
+                          { id: 21, nombre: 'Simple', precio: '8000', puntosNecesarios: null },
+                          { id: 22, nombre: 'Doble', precio: '10000', puntosNecesarios: 1200 },
+                      ],
+                  }
+                : p
+        )
+        return r
+    }
+    const d = normalizarTienda(conPuntos())
+    const doble = d.productos.find((p) => p.id === 2)!
+    const gorra = d.canjes.find((p) => p.id === 4)!
+
+    test('el costo sigue la regla de variantes del backend', () => {
+        expect(puntosCanjeProducto(doble, 21)).toBe(900)
+        expect(puntosCanjeProducto(doble, 22)).toBe(1200)
+        expect(puntosCanjeProducto(doble)).toBe(900) // el más barato
+        expect(puntosCanjeProducto(doble, 99)).toBe(0)
+        expect(puntosCanjeProducto(d.productos.find((p) => p.id === 1)!)).toBe(0)
+    })
+
+    test('un canje vale $0, usa los puntos de su variante y es otra línea', () => {
+        const v = validarItem(doble, { productoId: 2, varianteId: 22, canje: true })
+        if (!v.ok) throw new Error()
+        expect(v.linea.canje).toBe(true)
+        expect(claveLinea(v.linea)).not.toBe(claveLinea({ ...v.linea, canje: undefined }))
+        const [linea] = lineasCarrito([{ ...v.linea, key: claveLinea(v.linea), cantidad: 2 }], d.productos)
+        expect(linea).toMatchObject({ canje: true, puntos: 2400, precioUnitario: 0, subtotal: 0, disponible: true })
+    })
+
+    test('un canje no lleva extras pagos, ni productos sin costo, ni club apagado', () => {
+        expect(validarItem(doble, { productoId: 2, varianteId: 21, agregados: [5], canje: true })).toEqual({ ok: false, reason: 'unavailable' })
+        expect(validarItem(d.productos.find((p) => p.id === 1)!, { productoId: 1, canje: true })).toEqual({ ok: false, reason: 'unavailable' })
+        expect(validarItem(doble, { productoId: 2, varianteId: 21, canje: true }, false)).toEqual({ ok: false, reason: 'unavailable' })
+        expect(validarItem(doble, { productoId: 2, canje: true })).toEqual({ ok: false, reason: 'requires-options' })
+    })
+
+    test('un producto sólo de canje se suma únicamente como canje', () => {
+        expect(validarItem(gorra, { productoId: 4 })).toEqual({ ok: false, reason: 'unavailable' })
+        expect(validarItem(gorra, { productoId: 4, canje: true }).ok).toBe(true)
+    })
+
+    test('el canje sobrevive a la recarga y viaja al backend como esCanjePuntos', () => {
+        const v = validarItem(doble, { productoId: 2, varianteId: 22, ingredientesExcluidos: [9], canje: true })
+        if (!v.ok) throw new Error()
+        const guardada = { ...v.linea, key: claveLinea(v.linea), cantidad: 1 }
+        const [leida] = leerLineasGuardadas(JSON.parse(JSON.stringify([sinClave(guardada)])))
+        expect(leida).toMatchObject({ canje: true, varianteId: 22, key: guardada.key })
+        // Aunque una línea vieja traiga extras, el pedido de un canje sale sin ellos.
+        const [item] = itemsParaPedido([{ ...leida, agregados: [5] }], d.productos)
+        expect(item).toMatchObject({ productoId: 2, varianteId: 22, agregados: [], ingredientesExcluidos: [9], esCanjePuntos: true })
+    })
+
+    test('los canjes del pedido van antes que el envío y el descuento', () => {
+        expect(puntosDelPedido(3000, 1200)).toEqual({ libres: 1800, faltan: 0 })
+        expect(puntosDelPedido(1000, 1200)).toEqual({ libres: 0, faltan: 200 })
+        expect(puntosDelPedido(null, 0)).toEqual({ libres: 0, faltan: 0 })
+        expect(puntosDelPedido(500, 0)).toEqual({ libres: 500, faltan: 0 })
+    })
+})
+
 describe('checkout de Páginas', () => {
     test('hidrata con el catálogo real y descarta lo que ya no existe', () => {
         const productos = respuesta().productos as unknown as ProductoTienda[]
@@ -160,6 +233,7 @@ describe('checkout de Páginas', () => {
             agregados: [{ id: 5, nombre: 'Cheddar', precio: '700' }],
             ingredientesExcluidos: [9],
             nota: 'sin sal',
+            esCanjePuntos: false,
         })
     })
 

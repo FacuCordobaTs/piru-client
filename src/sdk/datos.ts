@@ -7,6 +7,7 @@
  */
 import { elegirProductoDestacado, seccionesDeProductos } from '@/features/tienda/catalogo'
 import { checkIsOpen } from '@/features/tienda/horarios'
+import { puntosCanje } from '@/features/tienda/puntosCanje'
 import { DESCUENTO_DEMO, direccionDemo, restauranteDemo, type DireccionDemo } from '@/lib/demo'
 import { fotosDeProducto } from '@/lib/fotosProducto'
 import { formatoPesos, leerTienda, ordenVisual, precioProducto, textoEstado } from '@/lib/tienda'
@@ -450,21 +451,43 @@ export type LineaGuardada = Required<Pick<ItemCarrito, 'productoId'>> & {
     agregados: number[]
     ingredientesExcluidos: number[]
     nota?: string
+    /** Se paga con puntos (`ItemCarrito.canje`). */
+    canje?: true
 }
 
-/** La misma combinación de opciones suma cantidad en la misma línea. */
+/** La misma combinación de opciones suma cantidad en la misma línea. Un canje es otra línea. */
 export function claveLinea(item: ItemCarrito): string {
     const agregados = [...new Set(item.agregados ?? [])].sort((a, b) => a - b).join(',')
     const sin = [...new Set(item.ingredientesExcluidos ?? [])].sort((a, b) => a - b).join(',')
     const nota = (item.nota ?? '').trim()
-    return [item.productoId, item.varianteId ?? '', item.varianteSecundariaId ?? '', agregados, sin, nota].join('|')
+    const partes = [item.productoId, item.varianteId ?? '', item.varianteSecundariaId ?? '', agregados, sin, nota]
+    return (item.canje ? [...partes, 'canje'] : partes).join('|')
+}
+
+/**
+ * Puntos que cuesta canjear una unidad del producto: con variante, los de esa variante; sin ella,
+ * el más barato de los canjeables. 0 = no se canjea (reglas en `features/tienda/puntosCanje.ts`).
+ */
+export function puntosCanjeProducto(producto: ProductoBase, varianteId?: number): number {
+    if (varianteId !== undefined) {
+        const variante = producto.variantes.find((v) => v.id === varianteId)
+        return variante ? puntosCanje(producto, variante) : 0
+    }
+    if (producto.variantes.length === 0) return puntosCanje(producto)
+    const costos = producto.variantes.map((v) => puntosCanje(producto, v)).filter((n) => n > 0)
+    return costos.length ? Math.min(...costos) : 0
 }
 
 export type ValidacionItem = { ok: true; linea: Omit<LineaGuardada, 'key' | 'cantidad'> } | { ok: false; reason: 'requires-options' | 'unavailable' }
 
-/** Valida que las opciones existan en el producto y que estén las obligatorias. */
-export function validarItem(producto: ProductoBase | undefined, item: ItemCarrito): ValidacionItem {
-    if (!producto || !producto.disponible || producto.soloCanjePuntos) return { ok: false, reason: 'unavailable' }
+/**
+ * Valida que las opciones existan en el producto y que estén las obligatorias. Un canje necesita el
+ * club activo, que esa variante se canjee y no lleva extras pagos (el backend los regalaría).
+ */
+export function validarItem(producto: ProductoBase | undefined, item: ItemCarrito, puntosActivos = true): ValidacionItem {
+    const canje = item.canje === true
+    if (!producto || !producto.disponible) return { ok: false, reason: 'unavailable' }
+    if (canje ? !puntosActivos : producto.soloCanjePuntos) return { ok: false, reason: 'unavailable' }
     const existe = (lista: { id: number }[], valor: number | undefined) => valor === undefined || lista.some((o) => o.id === valor)
     if (producto.variantes.length > 0 && item.varianteId === undefined) return { ok: false, reason: 'requires-options' }
     if (producto.variantesSecundarias.length > 0 && item.varianteSecundariaId === undefined)
@@ -475,6 +498,7 @@ export function validarItem(producto: ProductoBase | undefined, item: ItemCarrit
     const sin = [...new Set(item.ingredientesExcluidos ?? [])]
     if (!agregados.every((a) => producto.agregados.some((o) => o.id === a))) return { ok: false, reason: 'unavailable' }
     if (!sin.every((i) => producto.ingredientes.some((o) => o.id === i))) return { ok: false, reason: 'unavailable' }
+    if (canje && (agregados.length > 0 || puntosCanjeProducto(producto, item.varianteId) <= 0)) return { ok: false, reason: 'unavailable' }
     const nota = producto.permiteNota ? item.nota?.trim().slice(0, 300) || undefined : undefined
     return {
         ok: true,
@@ -485,12 +509,14 @@ export function validarItem(producto: ProductoBase | undefined, item: ItemCarrit
             agregados,
             ingredientesExcluidos: sin,
             ...(nota ? { nota } : {}),
+            ...(canje ? { canje: true as const } : {}),
         },
     }
 }
 
 /** Precio unitario con las mismas reglas que `agregarAlPedido` de la tienda estándar. */
 export function precioUnitario(producto: ProductoBase, linea: Omit<LineaGuardada, 'key' | 'cantidad'>): number {
+    if (linea.canje) return 0
     const variante = producto.variantes.find((v) => v.id === linea.varianteId)
     const secundaria = producto.variantesSecundarias.find((v) => v.id === linea.varianteSecundariaId)
     const base = (variante ? variante.precio : producto.precio) + (secundaria ? secundaria.precio : 0)
@@ -517,12 +543,14 @@ export function describirLinea(producto: ProductoBase, linea: Omit<LineaGuardada
     return partes
 }
 
-export function lineasCarrito(guardadas: LineaGuardada[], productos: ProductoBase[]): LineaCarrito[] {
+export function lineasCarrito(guardadas: LineaGuardada[], productos: ProductoBase[], puntosActivos = true): LineaCarrito[] {
     const porId = new Map(productos.map((p) => [p.id, p]))
     return guardadas.map((g) => {
         const producto = porId.get(g.productoId)
-        const valida = validarItem(producto, g)
+        const valida = validarItem(producto, g, puntosActivos)
         const unitario = producto && valida.ok ? precioUnitario(producto, valida.linea) : 0
+        const canje = g.canje === true
+        const puntos = canje && producto ? puntosCanjeProducto(producto, g.varianteId) * g.cantidad : 0
         return {
             key: g.key,
             productoId: g.productoId,
@@ -534,6 +562,8 @@ export function lineasCarrito(guardadas: LineaGuardada[], productos: ProductoBas
             subtotal: unitario * g.cantidad,
             subtotalFormatted: formatoPesos(unitario * g.cantidad),
             disponible: valida.ok,
+            canje,
+            puntos,
         }
     })
 }
@@ -564,8 +594,16 @@ export function leerLineasGuardadas(bruto: unknown): LineaGuardada[] {
             agregados: lista(l.agregados),
             ingredientesExcluidos: lista(l.ingredientesExcluidos),
             ...(typeof l.nota === 'string' && l.nota.trim() ? { nota: l.nota.trim().slice(0, 300) } : {}),
+            ...(l.canje === true ? { canje: true } : {}),
         }
-        lineas.push({ ...(item as LineaGuardada), agregados: item.agregados!, ingredientesExcluidos: item.ingredientesExcluidos!, cantidad, key: claveLinea(item) })
+        lineas.push({
+            ...(item as LineaGuardada),
+            agregados: item.agregados!,
+            ingredientesExcluidos: item.ingredientesExcluidos!,
+            ...(item.canje ? { canje: true as const } : {}),
+            cantidad,
+            key: claveLinea(item),
+        })
     }
     return lineas
 }
@@ -645,6 +683,6 @@ export { formatoPesos }
 
 /** Una línea como viaja al servidor: sin la clave interna. */
 export function sinClave(linea: LineaGuardada): Omit<LineaGuardada, 'key'> {
-    const { productoId, cantidad, varianteId, varianteSecundariaId, agregados, ingredientesExcluidos, nota } = linea
-    return { productoId, cantidad, varianteId, varianteSecundariaId, agregados, ingredientesExcluidos, nota }
+    const { productoId, cantidad, varianteId, varianteSecundariaId, agregados, ingredientesExcluidos, nota, canje } = linea
+    return { productoId, cantidad, varianteId, varianteSecundariaId, agregados, ingredientesExcluidos, nota, ...(canje ? { canje } : {}) }
 }

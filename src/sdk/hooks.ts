@@ -4,6 +4,7 @@
  */
 import { createContext, useContext, useMemo, useSyncExternalStore } from 'react'
 import { useNavegacionCarta as useNavegacionBase } from '@/features/tienda/compartido/useNavegacionCarta'
+import { CLIENTA_DEMO } from '@/lib/demo'
 import { obtenerContextoTracking, obtenerSesionTracking, obtenerVisitorId } from '@/lib/tracking'
 import {
     claveLinea,
@@ -11,6 +12,7 @@ import {
     horariosDe,
     lineasCarrito,
     motivoBloqueo,
+    puntosCanjeProducto,
     sinClave,
     validarItem,
     type ProductoBase,
@@ -48,22 +50,80 @@ function useEstado<T>(selector: (estado: EstadoRuntime) => T): T {
 }
 
 /** Agrega las acciones a un producto. Una sola instancia por producto mientras no cambien los datos. */
-function conAcciones(tienda: Tienda, base: ProductoBase): Producto {
+function conAcciones(tienda: Tienda, base: ProductoBase, puntosActivos: boolean): Producto {
+    const canjeable = puntosActivos && base.disponible && puntosCanjeProducto(base) > 0
     return {
         ...base,
-        abrir: () => tienda.set({ hoja: base.id }),
+        abrir: () => tienda.set({ hoja: base.id, hojaCanje: base.soloCanjePuntos }),
         agregar: (cantidad = 1) => agregarItem(tienda, { productoId: base.id, cantidad }),
+        canjeable,
+        puntosCanje: (varianteId?: number) => (puntosActivos ? puntosCanjeProducto(base, varianteId) : 0),
+        canjear: () => {
+            if (canjeable) tienda.set({ hoja: base.id, hojaCanje: true })
+        },
     }
 }
 
+/** Puntos que ya usan los canjes del pedido. */
+export function puntosEnPedido(estado: EstadoRuntime): number {
+    const datos = estado.datos
+    if (!datos) return 0
+    return lineasCarrito(estado.lineas, [...datos.productos, ...datos.canjes], datos.local.sistemaPuntos).reduce((s, l) => s + l.puntos, 0)
+}
+
+const formatoPuntos = (n: number) => `${n.toLocaleString('es-AR')} ${n === 1 ? 'punto' : 'puntos'}`
+
 export function agregarItem(tienda: Tienda, item: ItemCarrito): ResultadoAgregar {
-    const datos = tienda.get().datos
+    const estado = tienda.get()
+    const datos = estado.datos
     const producto = datos?.productos.find((p) => p.id === item.productoId) ?? datos?.canjes.find((p) => p.id === item.productoId)
-    const validacion = validarItem(producto, item)
+    const validacion = validarItem(producto, item, datos?.local.sistemaPuntos === true)
     if (!validacion.ok) return validacion
     const cantidad = Math.max(1, Math.min(99, Math.floor(item.cantidad ?? 1)))
+    if (validacion.linea.canje && producto) {
+        // El canje se paga con el saldo del cliente: sin identificarse, se pide el celular y el
+        // canje queda pendiente; se suma solo al confirmar el saldo.
+        if (!estado.cliente || estado.cliente.puntos === null) {
+            tienda.set({ hojaPuntos: { pendiente: { ...item, cantidad } } })
+            return { ok: false, reason: 'identificar' }
+        }
+        const costo = puntosCanjeProducto(producto, validacion.linea.varianteId) * cantidad
+        const libres = estado.cliente.puntos - puntosEnPedido(estado)
+        if (costo > libres) {
+            tienda.avisar(`Te faltan ${formatoPuntos(costo - Math.max(0, libres))} para este canje.`, 'error')
+            return { ok: false, reason: 'sin-puntos' }
+        }
+    }
     tienda.agregarLinea(validacion.linea, cantidad)
     return { ok: true }
+}
+
+/**
+ * Consulta el saldo del celular y deja al cliente identificado. En la vista previa y en la demo no
+ * hay red: se simula un saldo para poder probar el canje.
+ */
+export async function consultarPuntos(tienda: Tienda, telefono: string): Promise<number | null> {
+    const { config, sitio } = tienda.get()
+    const digitos = telefono.replace(/\D/g, '')
+    if (digitos.length < 8) return null
+    if (sitio.isPreview || config.demo === true) {
+        const puntos = sitio.isPreview ? 5000 : CLIENTA_DEMO.puntos
+        tienda.set({ cliente: { telefono: digitos, puntos }, consultandoPuntos: false })
+        return puntos
+    }
+    tienda.set({ consultandoPuntos: true })
+    try {
+        const res = await fetch(`${config.api}/public/restaurante/${config.restauranteId}/cliente/${encodeURIComponent(digitos)}`)
+        // 404 = todavía no pidió nunca: arranca con 0 puntos.
+        const data = res.ok ? ((await res.json()) as { success?: boolean; data?: { puntos?: unknown } }) : null
+        if (!res.ok && res.status !== 404) throw new Error(String(res.status))
+        const puntos = data?.success && Number.isFinite(Number(data.data?.puntos)) ? Math.max(0, Math.floor(Number(data.data!.puntos))) : 0
+        tienda.set({ cliente: { telefono: digitos, puntos }, consultandoPuntos: false })
+        return puntos
+    } catch {
+        tienda.set({ consultandoPuntos: false })
+        return null
+    }
 }
 
 const productosCache = new WeakMap<object, { secciones: Carta['secciones']; productos: Producto[]; canjes: Producto[]; destacado: Producto | null }>()
@@ -95,7 +155,7 @@ export function useCarta(): Carta {
         const de = (p: ProductoBase) => {
             let producto = porId.get(p.id)
             if (!producto) {
-                producto = conAcciones(tienda, p)
+                producto = conAcciones(tienda, p, datos.local.sistemaPuntos)
                 porId.set(p.id, producto)
             }
             return producto
@@ -153,8 +213,9 @@ export function useCarrito(): CarritoApi {
     return useMemo(() => {
         const productos = datos ? [...datos.productos, ...datos.canjes] : []
         // Sin datos todavía, las líneas guardadas no se dan por inválidas.
-        const lineas = datos ? lineasCarrito(lineasGuardadas, productos) : []
+        const lineas = datos ? lineasCarrito(lineasGuardadas, productos, datos.local.sistemaPuntos) : []
         const total = lineas.reduce((suma, l) => suma + l.subtotal, 0)
+        const puntos = lineas.reduce((suma, l) => suma + l.puntos, 0)
         const blockReason = datos ? motivoBloqueo(lineas, datos.local) : 'empty'
         return {
             add: (item) => agregarItem(tienda, item),
@@ -164,6 +225,19 @@ export function useCarrito(): CarritoApi {
                 }),
             set: (key, cantidad) => {
                 const n = Math.floor(cantidad)
+                // Subir la cantidad de un canje usa más puntos: tienen que alcanzar.
+                const estado = tienda.get()
+                const guardada = estado.lineas.find((l) => l.key === key)
+                if (guardada?.canje && n > guardada.cantidad) {
+                    const linea = lineas.find((l) => l.key === key)
+                    const unidad = linea && guardada.cantidad > 0 ? linea.puntos / guardada.cantidad : 0
+                    const libres = (estado.cliente?.puntos ?? 0) - puntosEnPedido(estado)
+                    const extra = unidad * (n - guardada.cantidad)
+                    if (extra > libres) {
+                        tienda.avisar(`Te faltan ${formatoPuntos(extra - Math.max(0, libres))} para otro canje.`, 'error')
+                        return
+                    }
+                }
                 tienda.set({
                     lineas:
                         n <= 0
@@ -180,6 +254,7 @@ export function useCarrito(): CarritoApi {
             lines: lineas,
             count: lineas.reduce((suma, l) => suma + l.cantidad, 0),
             total: total.toFixed(2),
+            puntos,
             totalFormatted: formatoPesos(total),
             canCheckout: blockReason === null && !submitting,
             blockReason,
@@ -208,7 +283,7 @@ export function useCheckout(): Checkout {
 export async function irAlCheckout(tienda: Tienda): Promise<void> {
     const estado = tienda.get()
     if (!estado.datos || estado.submitting) return
-    const lineas = lineasCarrito(estado.lineas, [...estado.datos.productos, ...estado.datos.canjes])
+    const lineas = lineasCarrito(estado.lineas, [...estado.datos.productos, ...estado.datos.canjes], estado.datos.local.sistemaPuntos)
     if (motivoBloqueo(lineas, estado.datos.local) !== null) return
     // Con `<PiruCheckout />` montado, todo el checkout ocurre en esta página: no se navega ni se
     // crea el carrito de handoff. El sitio no ve los datos que se cargan adentro.
@@ -224,6 +299,11 @@ export async function irAlCheckout(tienda: Tienda): Promise<void> {
     }
     if (estado.sitio.isPreview) {
         tienda.avisar('En la vista previa no se compra: el checkout se abre en el sitio publicado.')
+        return
+    }
+    // El checkout de plataforma no cobra canjes: se canjea sólo con `<PiruCheckout />` en la página.
+    if (lineas.some((l) => l.canje)) {
+        tienda.avisar('Para canjear puntos, esta página tiene que incluir el checkout de Piru.', 'error')
         return
     }
     const { config } = estado
@@ -271,11 +351,27 @@ export function useCampana(): EstadoCampana | null {
 }
 
 export function usePuntos(): Puntos {
+    const tienda = useTiendaInterna()
     const local = useEstado((e) => e.datos?.local ?? null)
-    return useMemo(
-        () => ({ habilitado: !!local?.sistemaPuntos, reglas: local?.configuracionPuntos ?? null }),
-        [local]
-    )
+    const saldo = useEstado((e) => e.cliente?.puntos ?? null)
+    const consultando = useEstado((e) => e.consultandoPuntos)
+    const enPedido = useEstado(puntosEnPedido)
+    return useMemo(() => {
+        const habilitado = !!local?.sistemaPuntos
+        return {
+            habilitado,
+            reglas: local?.configuracionPuntos ?? null,
+            saldo: habilitado ? saldo : null,
+            disponibles: habilitado && saldo !== null ? Math.max(0, saldo - enPedido) : null,
+            enPedido,
+            consultando,
+            identificar: () => {
+                if (habilitado) tienda.set({ hojaPuntos: { pendiente: null } })
+            },
+            olvidar: () =>
+                tienda.set({ cliente: null, hojaPuntos: null, lineas: tienda.get().lineas.filter((l) => !l.canje) }),
+        }
+    }, [tienda, local, saldo, consultando, enPedido])
 }
 
 export function linksDe(estado: EstadoRuntime): Links {

@@ -4,7 +4,13 @@
  */
 import { claveLinea, leerLineasGuardadas, sinClave, type DatosTienda, type LineaGuardada } from './datos'
 import type { PedidoDemoInfo } from '@/lib/demo'
-import type { Campana, EstadoCarga, Sitio } from './tipos'
+import type { Campana, EstadoCarga, ItemCarrito, Sitio } from './tipos'
+
+/**
+ * El cliente del club en este dispositivo. El celular vive sólo en el runtime (no lo ve el sitio):
+ * se guarda en `localStorage` para no pedirlo en cada visita y el saldo se vuelve a consultar.
+ */
+export type ClientePuntos = { telefono: string; puntos: number | null }
 
 export type ConfigSitio = {
     restauranteId: number
@@ -29,6 +35,12 @@ export type EstadoRuntime = {
     error: string | null
     /** Producto con la hoja de opciones abierta. */
     hoja: number | null
+    /** La hoja de opciones está en modo canje (se paga con puntos). */
+    hojaCanje: boolean
+    cliente: ClientePuntos | null
+    consultandoPuntos: boolean
+    /** La hoja "Mis puntos" está abierta; `pendiente` es el canje que se suma al identificarse. */
+    hojaPuntos: { pendiente: ItemCarrito | null } | null
     /** El checkout incluido en la página está abierto. */
     checkoutAbierto: boolean
     /** La página montó `<PiruCheckout />`: `carrito.checkout()` puede abrirlo en vez de navegar. */
@@ -42,6 +54,17 @@ export type EstadoRuntime = {
 export type Tienda = ReturnType<typeof crearTienda>
 
 const claveCarrito = (username: string, demo: boolean) => `piruCarrito:${username}${demo ? ':demo' : ''}`
+const claveCliente = (username: string) => `piruClientePuntos:${username}`
+
+function leerCliente(username: string, preview: boolean, demo: boolean): ClientePuntos | null {
+    if (preview || demo) return null
+    try {
+        const telefono = localStorage.getItem(claveCliente(username))
+        return telefono && /^\d{8,15}$/.test(telefono) ? { telefono, puntos: null } : null
+    } catch {
+        return null
+    }
+}
 
 function leerCarrito(username: string, preview: boolean, demo: boolean): LineaGuardada[] {
     if (preview) return []
@@ -70,6 +93,10 @@ export function crearTienda(config: ConfigSitio) {
         submitting: false,
         error: null,
         hoja: null,
+        hojaCanje: false,
+        cliente: leerCliente(config.username, preview, demo),
+        consultandoPuntos: false,
+        hojaPuntos: null,
         checkoutAbierto: false,
         checkoutMontado: false,
         campana: null,
@@ -81,6 +108,14 @@ export function crearTienda(config: ConfigSitio) {
 
     const set = (cambio: Partial<EstadoRuntime>) => {
         estado = { ...estado, ...cambio }
+        if ('cliente' in cambio && !preview && !demo) {
+            try {
+                if (estado.cliente) localStorage.setItem(claveCliente(config.username), estado.cliente.telefono)
+                else localStorage.removeItem(claveCliente(config.username))
+            } catch {
+                /* storage bloqueado: el cliente vive en memoria */
+            }
+        }
         if ('lineas' in cambio && !preview) {
             try {
                 sessionStorage.setItem(

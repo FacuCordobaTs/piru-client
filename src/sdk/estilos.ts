@@ -37,6 +37,22 @@ export const CSS_RUNTIME = `
 .piru-boton:disabled{opacity:.45;cursor:not-allowed}
 .piru-cerrar{position:absolute;top:12px;right:12px;width:36px;height:36px;border-radius:999px;border:0;background:rgba(255,255,255,.92);box-shadow:0 1px 6px rgba(0,0,0,.15);font-size:20px;line-height:1;cursor:pointer;color:#141414;z-index:1}
 .piru-falta{margin:10px 0 0;font-size:13px;color:#b42318}
+.piru-hoja-canje{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0 0;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--piru-acento,#141414) 10%,#fff);font-size:13px}
+.piru-hoja-canje span{font-weight:700;text-transform:uppercase;letter-spacing:.04em;font-size:11px}
+.piru-hoja-canje strong{font-variant-numeric:tabular-nums}
+.piru-hoja-canje button,.piru-enlace{border:0;background:none;padding:6px 2px;font:700 13px/1.2 inherit;color:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.piru-hoja-puntos{max-width:420px}
+.piru-hoja-puntos .piru-hoja-cuerpo{padding:24px 22px calc(22px + env(safe-area-inset-bottom))}
+.piru-puntos-form{display:grid;gap:8px;margin-top:4px}
+.piru-puntos-form label{margin-top:10px;font-weight:700;font-size:13px}
+.piru-puntos-form input{height:48px;padding:0 14px;border:1px solid var(--piru-linea);border-radius:12px;font:500 16px/1 inherit;color:inherit;background:#fff}
+.piru-puntos-form input:focus-visible,.piru-enlace:focus-visible,.piru-hoja-canje button:focus-visible{outline:2px solid var(--piru-acento,#141414);outline-offset:2px}
+.piru-puntos-form input[aria-invalid]{border-color:#b42318}
+.piru-boton-centro{justify-content:center;margin-top:10px;flex:none;width:100%}
+.piru-puntos-saldo{display:grid;gap:6px;justify-items:center;text-align:center;margin-top:10px}
+.piru-puntos-numero{display:grid;justify-items:center;margin:6px 0 4px}
+.piru-puntos-numero strong{font-size:52px;line-height:1;font-weight:800;letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:var(--piru-tinta)}
+.piru-puntos-numero span{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--piru-suave)}
 .piru-aviso{position:fixed;left:50%;top:calc(16px + env(safe-area-inset-top));transform:translateX(-50%);z-index:2147483001;max-width:min(92vw,420px);padding:12px 18px;border-radius:14px;background:#141414;color:#fff;font:500 14px/1.4 ui-sans-serif,system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.25);animation:piru-subir .2s ease-out}
 .piru-aviso[data-tono=ok]{background:#14532d}
 .piru-aviso[data-tono=error]{background:#7f1d1d}
@@ -47,7 +63,12 @@ export const CSS_RUNTIME = `
 .piru-canjes h2{margin:0 0 4px;font-size:22px}
 .piru-canjes p{margin:0 0 14px;opacity:.75;font-size:14px}
 .piru-canjes ul{list-style:none;margin:0;padding:0;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
-.piru-canjes li{display:flex;gap:12px;align-items:center;padding:10px;border:1px solid currentColor;border-color:color-mix(in srgb,currentColor 18%,transparent);border-radius:14px}
+.piru-canjes li{display:flex}
+.piru-canjes li button{flex:1;display:flex;gap:12px;align-items:center;padding:10px;border:1px solid currentColor;border-color:color-mix(in srgb,currentColor 18%,transparent);border-radius:14px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color .15s,transform .15s}
+.piru-canjes li button:hover{border-color:var(--piru-acento,currentColor)}
+.piru-canjes li button:active{transform:scale(.98)}
+.piru-canjes li button:disabled{opacity:.5;cursor:default}
+.piru-canjes li button:focus-visible{outline:2px solid var(--piru-acento,currentColor);outline-offset:2px}
 .piru-canjes img{width:56px;height:56px;border-radius:10px;object-fit:cover;flex:none}
 .piru-canjes strong{display:block;font-size:14px}
 .piru-canjes span{font-size:13px;opacity:.75}

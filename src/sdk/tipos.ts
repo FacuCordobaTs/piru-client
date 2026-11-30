@@ -150,7 +150,16 @@ export interface OpcionesProducto {
     tituloNota: string
 }
 
-export type ResultadoAgregar = { ok: true } | { ok: false; reason: 'requires-options' | 'unavailable' }
+/**
+ * - `requires-options`: faltan variantes obligatorias.
+ * - `unavailable`: el producto o la opción no existen, no están disponibles o no se canjean.
+ * - `identificar`: es un canje y el cliente todavía no dijo su celular. El runtime abre la hoja de
+ *   "Mis puntos" y, al identificarse, suma el canje solo si le alcanzan los puntos.
+ * - `sin-puntos`: es un canje y no le alcanzan los puntos (el runtime avisa cuántos faltan).
+ */
+export type ResultadoAgregar =
+    | { ok: true }
+    | { ok: false; reason: 'requires-options' | 'unavailable' | 'identificar' | 'sin-puntos' }
 
 export interface Producto {
     id: number
@@ -189,6 +198,15 @@ export interface Producto {
     abrir(): void
     /** Agrega sin opciones. Con variantes obligatorias no agrega y devuelve `requires-options`. */
     agregar(cantidad?: number): ResultadoAgregar
+    /** El club está activo y el producto (o alguna de sus variantes) se canjea con puntos. */
+    canjeable: boolean
+    /**
+     * Puntos que cuesta canjear una unidad: con `varianteId`, los de esa variante; sin ella, el más
+     * barato. `0` = no se canjea. Mismas reglas que el backend.
+     */
+    puntosCanje(varianteId?: number): number
+    /** Abre la hoja de Piru en modo canje: elige la variante y se suma pagando con puntos. */
+    canjear(): void
 }
 
 export interface Seccion {
@@ -202,7 +220,7 @@ export interface Carta {
     secciones: Seccion[]
     /** Todos los productos de venta, en el orden de `secciones`. */
     productos: Producto[]
-    /** Productos que sólo se canjean por puntos (el canje se resuelve en el checkout). */
+    /** Productos que sólo se canjean por puntos (`producto.canjear()` los suma al pedido). */
     canjes: Producto[]
     /** El producto destacado elegido por el local en Ajustes → Tienda, o `null`. */
     destacado: Producto | null
@@ -242,6 +260,12 @@ export interface ItemCarrito {
     agregados?: number[]
     ingredientesExcluidos?: number[]
     nota?: string
+    /**
+     * Se paga con puntos en vez de pesos. Cuesta lo de `producto.puntosCanje(varianteId)`, sin
+     * extras pagos. Necesita que el cliente se identifique (`usePuntos().identificar()`) y que le
+     * alcancen los puntos; el backend lo vuelve a validar al crear el pedido.
+     */
+    canje?: boolean
 }
 
 export interface LineaCarrito {
@@ -256,6 +280,10 @@ export interface LineaCarrito {
     subtotal: number
     subtotalFormatted: string
     disponible: boolean
+    /** La línea se paga con puntos: `precioUnitario` y `subtotal` son 0. */
+    canje: boolean
+    /** Puntos que usa la línea entera (cantidad incluida). 0 si no es canje. */
+    puntos: number
 }
 
 export type MotivoBloqueo = null | 'empty' | 'closed' | 'paused' | 'unavailable'
@@ -271,6 +299,8 @@ export interface CarritoApi {
     count: number
     /** Subtotal de los ítems, decimal como string. El envío, los cupones y los puntos van en el checkout. */
     total: string
+    /** Puntos que usan los canjes del pedido. */
+    puntos: number
     totalFormatted: string
     canCheckout: boolean
     blockReason: MotivoBloqueo
@@ -296,6 +326,21 @@ export interface EstadoCampana {
 export interface Puntos {
     habilitado: boolean
     reglas: ReglasPuntos | null
+    /**
+     * Puntos del cliente identificado, o `null` si todavía no dijo su celular. El celular nunca
+     * llega al sitio: lo pide y lo guarda el runtime.
+     */
+    saldo: number | null
+    /** `saldo` menos lo que ya usan los canjes del pedido (`null` sin identificar). */
+    disponibles: number | null
+    /** Puntos que usan los canjes del pedido. */
+    enPedido: number
+    /** Se está consultando el saldo. */
+    consultando: boolean
+    /** Abre la hoja "Mis puntos" de Piru: el cliente pone su celular y ve su saldo. */
+    identificar(): void
+    /** Olvida el celular guardado en este dispositivo y saca los canjes del pedido. */
+    olvidar(): void
 }
 
 export interface Links {

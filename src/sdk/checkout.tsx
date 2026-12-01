@@ -52,6 +52,7 @@ import {
 } from '@/lib/tracking'
 import { calcularTotalesCheckout, descuentoPuntosCheckout, itemsParaPedido, puntosDelPedido } from './checkoutDatos'
 import { CSS_CHECKOUT } from './checkoutEstilos'
+import { BuscadorDireccion, MapaDireccion } from './direccion'
 import { consultarPuntos, useCarrito, useCheckout, useLocal, useSitio, useTiendaInterna } from './hooks'
 import type { CheckoutEstilo, CheckoutVariante } from './tipos'
 
@@ -278,7 +279,6 @@ export function PiruCheckout({
     const [direccion, setDireccion] = useState(demo ? (demoDireccion?.direccion ?? '') : '')
     const [lat, setLat] = useState<number | null>(demo ? (demoDireccion?.lat ?? null) : null)
     const [lng, setLng] = useState<number | null>(demo ? (demoDireccion?.lng ?? null) : null)
-    const [verificandoDireccion, setVerificandoDireccion] = useState(false)
     const [tipoDomicilio, setTipoDomicilio] = useState<'casa' | 'departamento' | null>(demo ? 'casa' : null)
     const [piso, setPiso] = useState('')
     const [numeroDepartamento, setNumeroDepartamento] = useState('')
@@ -651,31 +651,6 @@ export function PiruCheckout({
         setSucursalDelivery(null)
     }
 
-    async function verificarDireccion() {
-        if (!direccion.trim() || preview) return
-        setVerificandoDireccion(true)
-        setError(null)
-        try {
-            const res = await fetch(`${config.api}/public/restaurante/${config.restauranteId}/geocodificar`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ direccion: direccion.trim() }),
-            })
-            const data = await res.json()
-            if (!res.ok || !data?.success || !data?.data) {
-                setError(data?.message || 'No encontramos esa dirección. Probá escribirla de otra forma.')
-                return
-            }
-            setDireccion(data.data.direccion ?? direccion)
-            setLat(Number(data.data.lat))
-            setLng(Number(data.data.lng))
-        } catch {
-            setError('No pudimos verificar la dirección. Probá de nuevo.')
-        } finally {
-            setVerificandoDireccion(false)
-        }
-    }
-
     async function validarCodigo(codigoBruto: string, automatico = false) {
         const limpio = codigoBruto.trim().toUpperCase()
         if (!limpio || preview) return
@@ -756,7 +731,7 @@ export function PiruCheckout({
                     return false
                 }
                 if (!direccionSoloTexto && (lat === null || lng === null) && !preview) {
-                    setError('Verificá la dirección para calcular el envío.')
+                    setError('Elegí tu dirección de la lista para calcular el envío.')
                     return false
                 }
                 if (fueraDeZona) {
@@ -1323,44 +1298,56 @@ export function PiruCheckout({
                 <>
                     <div className="piru-checkout-campo">
                         <label htmlFor={`${tituloId}-direccion`}>Dirección de entrega</label>
-                        <input
-                            id={`${tituloId}-direccion`}
-                            value={direccion}
-                            onChange={(e) => cambiarDireccion(e.target.value)}
-                            placeholder="Calle, número, barrio y ciudad"
-                            autoComplete="street-address"
-                            maxLength={200}
-                        />
+                        {direccionSoloTexto ? (
+                            <input
+                                id={`${tituloId}-direccion`}
+                                value={direccion}
+                                onChange={(e) => cambiarDireccion(e.target.value)}
+                                placeholder="Calle, número, barrio y ciudad"
+                                autoComplete="street-address"
+                                maxLength={200}
+                            />
+                        ) : (
+                            <BuscadorDireccion
+                                api={config.api}
+                                restauranteId={config.restauranteId}
+                                inputId={`${tituloId}-direccion`}
+                                valor={direccion}
+                                confirmada={lat !== null && lng !== null}
+                                onEscribir={cambiarDireccion}
+                                onElegir={(elegida) => {
+                                    setDireccion(elegida.direccion)
+                                    setLat(elegida.lat)
+                                    setLng(elegida.lng)
+                                    setError(null)
+                                }}
+                                preview={preview}
+                            />
+                        )}
                     </div>
-                    {!direccionSoloTexto && !preview && (
-                        <button
-                            type="button"
-                            className="piru-checkout-boton secundario"
-                            onClick={() => void verificarDireccion()}
-                            disabled={verificandoDireccion || direccion.trim().length < 5}
-                        >
-                            {verificandoDireccion ? <Loader2 className="piru-checkout-spin" size={16} /> : <MapPin size={16} />}
-                            {verificandoDireccion ? 'Verificando…' : 'Verificar dirección'}
-                        </button>
+                    {!direccionSoloTexto && lat !== null && lng !== null && <MapaDireccion lat={lat} lng={lng} />}
+                    {!direccionSoloTexto && lat !== null && lng !== null && (
+                        verificandoZona ? (
+                            <p className="piru-checkout-envio">
+                                <Loader2 className="piru-checkout-spin" size={15} aria-hidden /> Calculando el envío…
+                            </p>
+                        ) : fueraDeZona ? (
+                            <p className="piru-checkout-aviso" role="alert">
+                                <AlertTriangle size={16} aria-hidden /> Fuera del área de delivery. Probá Take Away.
+                            </p>
+                        ) : zonaDeliveryFee !== null ? (
+                            <p className="piru-checkout-envio">
+                                <Truck size={16} aria-hidden />
+                                <span>Envío{zonaNombre ? ` · ${zonaNombre}` : ''}</span>
+                                <strong>{feeBase > 0 ? formatoPesos(feeBase) : 'Gratis'}</strong>
+                            </p>
+                        ) : null
                     )}
-                    {preview && !direccionSoloTexto && (
-                        <p className="piru-checkout-preview">
-                            En la vista previa no se valida la dirección; en el sitio publicado se calcula la zona y el envío.
-                        </p>
-                    )}
-                    {verificandoZona && (
-                        <p className="piru-checkout-ayuda">
-                            <Loader2 className="piru-checkout-spin" size={13} /> Calculando el envío…
-                        </p>
-                    )}
-                    {!verificandoZona && fueraDeZona && (
-                        <p className="piru-checkout-aviso" role="alert">
-                            <AlertTriangle size={16} aria-hidden /> Fuera del área de delivery. Probá Take Away.
-                        </p>
-                    )}
-                    {!verificandoZona && !fueraDeZona && feeBase > 0 && (
-                        <p className="piru-checkout-ayuda">
-                            Envío{zonaNombre ? ` · ${zonaNombre}` : ''}: {formatoPesos(feeBase)}
+                    {direccionSoloTexto && (
+                        <p className="piru-checkout-envio">
+                            <Truck size={16} aria-hidden />
+                            <span>Envío</span>
+                            <strong>{feeBase > 0 ? formatoPesos(feeBase) : 'Gratis'}</strong>
                         </p>
                     )}
                 </>

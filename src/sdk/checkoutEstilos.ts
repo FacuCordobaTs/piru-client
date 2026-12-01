@@ -80,6 +80,33 @@ export const CSS_CHECKOUT = `
 .piru-checkout-copiar small{display:block;font-size:11px;color:var(--pc-suave)}
 .piru-checkout-copiar strong{font-size:14px}
 .piru-checkout-cargando{display:flex;align-items:center;justify-content:center;gap:8px;padding:28px 0;color:var(--pc-suave);font-size:14px}
+.piru-direccion{display:flex;flex-direction:column;gap:8px;min-width:0}
+.piru-direccion-caja{display:flex;align-items:center;gap:10px;min-height:50px;padding:0 8px 0 13px;border:1px solid var(--pc-linea);border-radius:calc(var(--pc-radio) * .66);background:color-mix(in srgb, var(--pc-texto) 4%, var(--pc-superficie));transition:border-color .15s,box-shadow .15s,background .15s}
+.piru-direccion-caja[data-foco]{border-color:var(--pc-acento);box-shadow:0 0 0 3px color-mix(in srgb, var(--pc-acento) 22%, transparent)}
+.piru-direccion[data-confirmada] .piru-direccion-caja:not([data-foco]){border-color:color-mix(in srgb, #157347 55%, var(--pc-linea));background:color-mix(in srgb, #157347 7%, var(--pc-superficie))}
+.piru-checkout-campo .piru-direccion-caja input{flex:1;min-width:0;min-height:48px;border:0;border-radius:0;background:transparent;padding:0;outline:none;box-shadow:none}
+.piru-direccion-caja input:focus-visible{outline:none}
+.piru-direccion-icono{flex:none;color:var(--pc-suave)}
+.piru-direccion-icono.ok{color:#157347}
+.piru-direccion-limpiar{display:grid;place-items:center;flex:none;width:32px;height:32px;border:0;border-radius:999px;background:transparent;color:var(--pc-suave);cursor:pointer}
+.piru-direccion-limpiar:hover{background:color-mix(in srgb, var(--pc-texto) 8%, transparent);color:var(--pc-texto)}
+.piru-direccion-lista{list-style:none;margin:0;padding:4px;border:1px solid var(--pc-linea);border-radius:calc(var(--pc-radio) * .66);background:var(--pc-superficie);box-shadow:0 10px 30px rgba(0,0,0,.10);animation:piru-checkout-aparecer .12s ease-out}
+.piru-direccion-lista li{display:flex;align-items:flex-start;gap:10px;min-height:48px;padding:10px;border-radius:calc(var(--pc-radio) * .45);cursor:pointer}
+.piru-direccion-lista li > svg{flex:none;margin-top:2px;color:var(--pc-suave)}
+.piru-direccion-lista li[aria-selected=true],.piru-direccion-lista li:hover{background:color-mix(in srgb, var(--pc-texto) 6%, transparent)}
+.piru-direccion-lista li span{display:flex;flex-direction:column;min-width:0}
+.piru-direccion-lista li strong{font-size:14px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.piru-direccion-lista li small{font-size:12px;color:var(--pc-suave);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.piru-direccion-lista li.piru-direccion-cargando{align-items:center;cursor:default;color:var(--pc-suave);font-size:13px}
+.piru-direccion-error{margin:0;font-size:12.5px;font-weight:600;color:#b42318}
+.piru-direccion-ok{margin:0;display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:#157347}
+.piru-direccion-mapa{position:relative;height:148px;overflow:hidden;border:1px solid var(--pc-linea);border-radius:calc(var(--pc-radio) * .66);background:color-mix(in srgb, var(--pc-texto) 6%, var(--pc-superficie));animation:piru-checkout-aparecer .2s ease-out}
+.piru-direccion-mapa iframe{position:absolute;top:-36px;left:0;width:100%;height:calc(100% + 72px);border:0;pointer-events:none}
+.piru-direccion-pin{position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);color:var(--pc-acento);filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));pointer-events:none}
+.piru-direccion-pin svg{fill:var(--pc-superficie)}
+.piru-checkout-envio{margin:0;display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:calc(var(--pc-radio) * .6);background:color-mix(in srgb, var(--pc-texto) 5%, var(--pc-superficie));font-size:14px;color:var(--pc-suave)}
+.piru-checkout-envio span{flex:1;min-width:0;color:var(--pc-texto);font-weight:600}
+.piru-checkout-envio strong{color:var(--pc-texto);font-variant-numeric:tabular-nums}
 .piru-checkout-spin{animation:piru-checkout-girar 1s linear infinite}
 .piru-checkout-preview{border:1px dashed var(--pc-linea);border-radius:calc(var(--pc-radio) * .6);padding:10px 12px;font-size:12px;color:var(--pc-suave)}
 .piru-checkout-sin-stock{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:24px 0;color:var(--pc-suave)}

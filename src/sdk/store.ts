@@ -4,7 +4,8 @@
  */
 import { claveLinea, leerLineasGuardadas, sinClave, type DatosTienda, type LineaGuardada } from './datos'
 import type { PedidoDemoInfo } from '@/lib/demo'
-import type { Campana, EstadoCarga, ItemCarrito, Sitio } from './tipos'
+import type { ConfirmacionGrupo, ItemGrupo, PedidoGrupo, PersonaGrupo } from './grupoDatos'
+import type { Campana, CheckoutEstilo, EstadoCarga, ItemCarrito, Sitio } from './tipos'
 
 /**
  * El cliente del club en este dispositivo. El celular vive sólo en el runtime (no lo ve el sitio):
@@ -24,6 +25,39 @@ export type ConfigSitio = {
     demo?: boolean
     preview?: boolean
 }
+
+/**
+ * El pedido en grupo en curso en esta pestaña (`grupo.ts`). Lo arma el runtime en la misma página:
+ * el sitio sólo ve sus propias líneas en `useCarrito()`, no los datos de los demás.
+ */
+export type EstadoGrupo = {
+    token: string
+    /** Identidad de esta persona en la sala (no es un dato personal). */
+    clienteId: string
+    nombre: string
+    telefono: string
+    /** "Pedido de Juan": de quién es la sala. */
+    titulo: string | null
+    conexion: 'conectando' | 'conectado' | 'reconectando'
+    /** Ya llegó el estado de la sala: se puede agregar. */
+    unido: boolean
+    items: ItemGrupo[]
+    personas: PersonaGrupo[]
+    /** Alguien completó los datos y pidió confirmar: cada uno confirma su parte. */
+    confirmacion: ConfirmacionGrupo | null
+    /** Esta persona completó el checkout del grupo: le toca pagar y ve el éxito con sus datos. */
+    pagador: boolean
+    pedido: PedidoGrupo | null
+    /** Último error de la sala (`n` cambia con cada uno para poder reaccionar). */
+    error: { texto: string; n: number } | null
+    cancelada: { por: string; n: number } | null
+}
+
+/** Qué hoja del pedido en grupo está abierta. */
+export type VistaGrupo =
+    | { tipo: 'crear' }
+    | { tipo: 'unirse'; token: string; titulo: string | null; estado: 'cargando' | 'listo' | 'no-existe' }
+    | { tipo: 'panel'; compartir?: boolean }
 
 export type EstadoRuntime = {
     sitio: Sitio
@@ -49,6 +83,10 @@ export type EstadoRuntime = {
     aviso: { texto: string; tono: 'info' | 'ok' | 'error' } | null
     /** El pedido de prueba de la demo (`?demo`): no se crea, se muestra el mensaje de WhatsApp. */
     pedidoDemo: PedidoDemoInfo | null
+    /** La piel del `<PiruCheckout />` de la página: el pedido en grupo se viste igual. */
+    checkoutEstilo: CheckoutEstilo | null
+    grupo: EstadoGrupo | null
+    grupoVista: VistaGrupo | null
 }
 
 export type Tienda = ReturnType<typeof crearTienda>
@@ -102,6 +140,9 @@ export function crearTienda(config: ConfigSitio) {
         campana: null,
         aviso: null,
         pedidoDemo: null,
+        checkoutEstilo: null,
+        grupo: null,
+        grupoVista: null,
     }
     const oyentes = new Set<() => void>()
     let timerAviso: ReturnType<typeof setTimeout> | null = null

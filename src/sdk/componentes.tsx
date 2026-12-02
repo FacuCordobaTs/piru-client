@@ -20,6 +20,7 @@ import {
     type RespuestaTienda,
 } from './datos'
 import { CSS_RUNTIME } from './estilos'
+import { PiruGrupo } from './grupoUi'
 import { ContextoTienda, agregarItem, consultarPuntos, linksDe, useCarta, usePuntos, useTiendaInterna } from './hooks'
 import type { Tienda } from './store'
 import type { Campana, Escenario, ItemCarrito } from './tipos'
@@ -712,6 +713,7 @@ export function PiruSiteRoot({
             <PiruFooter />
             <PiruProductSheet />
             <PiruPuntosSheet />
+            <PiruGrupo />
             <PiruAviso />
             {demo && (
                 <Suspense fallback={null}>

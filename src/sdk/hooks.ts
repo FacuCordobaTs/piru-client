@@ -17,7 +17,9 @@ import {
     validarItem,
     type ProductoBase,
 } from './datos'
-import type { EstadoRuntime, Tienda } from './store'
+import { agregarAlGrupo, cambiarCantidadGrupo, grupoActivo, misItems } from './grupo'
+import { cantidadGrupo, idDeClaveGrupo, lineasDeGrupo, totalGrupo } from './grupoDatos'
+import type { EstadoGrupo, EstadoRuntime, Tienda } from './store'
 import type {
     CarritoApi,
     Carta,
@@ -47,6 +49,11 @@ export function useTiendaInterna(): Tienda {
 function useEstado<T>(selector: (estado: EstadoRuntime) => T): T {
     const tienda = useTiendaInterna()
     return useSyncExternalStore(tienda.subscribe, () => selector(tienda.get()))
+}
+
+/** El pedido en grupo en curso (sólo para el runtime: el sitio no lo ve). */
+export function useGrupoInterno(): EstadoGrupo | null {
+    return useEstado((e) => e.grupo)
 }
 
 /** Agrega las acciones a un producto. Una sola instancia por producto mientras no cambien los datos. */
@@ -80,6 +87,14 @@ export function agregarItem(tienda: Tienda, item: ItemCarrito): ResultadoAgregar
     const validacion = validarItem(producto, item, datos?.local.sistemaPuntos === true)
     if (!validacion.ok) return validacion
     const cantidad = Math.max(1, Math.min(99, Math.floor(item.cantidad ?? 1)))
+    // En un pedido en grupo lo elegido va a la sala, a nombre de esta persona.
+    if (grupoActivo(estado.grupo) && producto) {
+        if (validacion.linea.canje) {
+            tienda.avisar('Los canjes con puntos no entran en un pedido en grupo.', 'error')
+            return { ok: false, reason: 'unavailable' }
+        }
+        return agregarAlGrupo(tienda, producto, validacion.linea, cantidad)
+    }
     if (validacion.linea.canje && producto) {
         // El canje se paga con el saldo del cliente: sin identificarse, se pide el celular y el
         // canje queda pendiente; se suma solo al confirmar el saldo.
@@ -210,7 +225,9 @@ export function useCarrito(): CarritoApi {
     const datos = useEstado((e) => e.datos)
     const submitting = useEstado((e) => e.submitting)
     const error = useEstado((e) => e.error)
+    const grupo = useEstado((e) => e.grupo)
     return useMemo(() => {
+        if (grupoActivo(grupo)) return carritoDeGrupo(tienda, grupo, datos)
         const productos = datos ? [...datos.productos, ...datos.canjes] : []
         // Sin datos todavía, las líneas guardadas no se dan por inválidas.
         const lineas = datos ? lineasCarrito(lineasGuardadas, productos, datos.local.sistemaPuntos) : []
@@ -262,7 +279,45 @@ export function useCarrito(): CarritoApi {
             error,
             checkout: () => irAlCheckout(tienda),
         }
-    }, [tienda, lineasGuardadas, datos, submitting, error])
+    }, [tienda, lineasGuardadas, datos, submitting, error, grupo])
+}
+
+/**
+ * El carrito del sitio durante un pedido en grupo: las líneas son lo que eligió esta persona (lo
+ * puede cambiar y sacar); "Pedir" abre el pedido del grupo, con lo de todos.
+ */
+function carritoDeGrupo(tienda: Tienda, grupo: EstadoGrupo, datos: EstadoRuntime['datos']): CarritoApi {
+    const mios = misItems(grupo)
+    const lineas = lineasDeGrupo(mios, datos ? datos.productos : null)
+    const total = totalGrupo(mios)
+    // Se puede finalizar con lo de cualquiera: alcanza con que el grupo tenga algo.
+    const blockReason = datos ? motivoBloqueo(lineasDeGrupo(grupo.items, datos.productos), datos.local) : 'empty'
+    const delProducto = (productoId: number) => mios.filter((i) => i.productoId === productoId)
+    return {
+        add: (item) => agregarItem(tienda, item),
+        remove: (productoId, key) => {
+            const id = key ? idDeClaveGrupo(key) : null
+            for (const item of key ? mios.filter((i) => i.id === id) : delProducto(productoId)) cambiarCantidadGrupo(tienda, item.id, 0)
+        },
+        set: (key, cantidad) => {
+            const id = idDeClaveGrupo(key)
+            if (id) cambiarCantidadGrupo(tienda, id, cantidad)
+        },
+        quantity: (productoId) => cantidadGrupo(delProducto(productoId)),
+        clear: () => {
+            for (const item of mios) cambiarCantidadGrupo(tienda, item.id, 0)
+        },
+        lines: lineas,
+        count: cantidadGrupo(mios),
+        total: total.toFixed(2),
+        puntos: 0,
+        totalFormatted: formatoPesos(total),
+        canCheckout: blockReason === null,
+        blockReason,
+        submitting: false,
+        error: null,
+        checkout: () => irAlCheckout(tienda),
+    }
 }
 
 /** Estado del checkout que vive en la página (`<PiruCheckout />`). */
@@ -282,6 +337,11 @@ export function useCheckout(): Checkout {
 /** `carrito.checkout()`: abre el checkout de la página o, si el diseño no lo incluyó, navega al de Piru. */
 export async function irAlCheckout(tienda: Tienda): Promise<void> {
     const estado = tienda.get()
+    // En un pedido en grupo, "Pedir" abre el pedido de todos: ahí se ve quién eligió qué y se finaliza.
+    if (grupoActivo(estado.grupo)) {
+        tienda.set({ grupoVista: { tipo: 'panel' } })
+        return
+    }
     if (!estado.datos || estado.submitting) return
     const lineas = lineasCarrito(estado.lineas, [...estado.datos.productos, ...estado.datos.canjes], estado.datos.local.sistemaPuntos)
     if (motivoBloqueo(lineas, estado.datos.local) !== null) return
@@ -391,26 +451,40 @@ export function useLinks(): Links {
 }
 
 /**
- * Pedir entre varios: la sala la crea la tienda estándar (`/<username>/grupo`), donde también se
- * comparte el link y se cierra el pedido. En la vista previa avisa en vez de salir del editor.
+ * Pedir entre varios, en la misma página: el runtime crea la sala, deja el link para compartir
+ * (`?grupo=<token>` en esta misma URL) y el carrito del sitio pasa a ser la parte de cada uno
+ * (`grupo.ts`). En la vista previa y en la demo avisa en vez de crear la sala.
  */
 export function usePedidoGrupal(): PedidoGrupal {
     const tienda = useTiendaInterna()
     const estado = useEstado((e) => e.estado)
     const pausado = useEstado((e) => e.datos?.local.pausado ?? false)
+    const grupo = useEstado((e) => e.grupo)
+    const activo = grupoActivo(grupo)
+    const personas = activo ? Math.max(1, grupo.personas.length) : 0
     return useMemo(
         () => ({
             disponible: estado === 'listo' && !pausado,
+            activo,
+            personas,
             abrir: () => {
-                const { config, sitio } = tienda.get()
-                if (sitio.isPreview) {
-                    tienda.avisar('En la vista previa no se abre el pedido en grupo. Probalo en tu página publicada.')
+                const { config, sitio, grupo: actual } = tienda.get()
+                if (grupoActivo(actual)) {
+                    tienda.set({ grupoVista: { tipo: 'panel' } })
                     return
                 }
-                window.location.assign(`${config.tiendaEstandar.replace(/\/$/, '')}/grupo`)
+                if (sitio.isPreview) {
+                    tienda.avisar('En la vista previa no se arma el pedido en grupo. Probalo en tu página publicada.')
+                    return
+                }
+                if (config.demo === true) {
+                    tienda.avisar('En la demo no se arma el pedido en grupo: probalo en la página publicada.')
+                    return
+                }
+                tienda.set({ grupoVista: { tipo: 'crear' } })
             },
         }),
-        [tienda, estado, pausado]
+        [tienda, estado, pausado, activo, personas]
     )
 }
 

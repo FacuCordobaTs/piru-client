@@ -3,6 +3,36 @@
  * (`--pc-*`) que el componente setea con las props de diseño. No depende de Tailwind: el sitio
  * publicado sólo trae su propio CSS.
  */
+import type { CSSProperties } from 'react'
+import type { CheckoutEstilo } from './tipos'
+
+const esHex = (v: string | undefined): v is string => !!v && /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(v)
+
+/** Texto legible sobre un color: casi negro o blanco según la luminancia. */
+export function textoSobre(hex: string): string {
+    const limpio = hex.replace('#', '')
+    const completo = limpio.length === 3 ? [...limpio].map((c) => c + c).join('') : limpio
+    const [r, g, b] = [0, 2, 4].map((i) => {
+        const c = parseInt(completo.slice(i, i + 2), 16) / 255
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? '#141414' : '#ffffff'
+}
+
+/** Las variables `--pc-*` a partir de la piel que eligió el diseño (el checkout y el pedido en grupo). */
+export function pielCheckout(estilo: CheckoutEstilo | null | undefined): CSSProperties {
+    const acento = esHex(estilo?.acento) ? estilo.acento : '#141414'
+    return {
+        '--pc-acento': acento,
+        '--pc-acento-texto': textoSobre(acento),
+        '--pc-texto': esHex(estilo?.texto) ? estilo.texto : '#141414',
+        '--pc-superficie': esHex(estilo?.superficie) ? estilo.superficie : '#ffffff',
+        '--pc-linea': esHex(estilo?.linea) ? estilo.linea : '#e7e5e2',
+        '--pc-radio': `${Math.max(0, Math.min(32, Number(estilo?.radio) || 18))}px`,
+        '--pc-fuente': estilo?.fuente || 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+    } as CSSProperties
+}
+
 export const CSS_CHECKOUT = `
 .piru-checkout-velo{position:fixed;inset:0;z-index:2147483000;background:rgba(10,10,10,.5);display:flex;align-items:flex-end;justify-content:center;animation:piru-checkout-aparecer .18s ease-out}
 .piru-checkout-velo[data-pagina=true]{align-items:stretch;padding:0;background:transparent}

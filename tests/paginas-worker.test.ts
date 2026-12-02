@@ -73,7 +73,7 @@ test('con sitio activo devuelve el HTML con import map, CSP con nonce y metadato
     expect(html).not.toContain('<script>alert(1)</script>')
     expect(html).toContain('"restauranteId":42')
     expect(csp).toContain("form-action 'none'")
-    expect(csp).toContain("connect-src 'self' https://api.piru.app")
+    expect(csp).toContain("connect-src 'self' https://api.piru.app wss://api.piru.app")
     expect(res.headers.get('x-content-type-options')).toBe('nosniff')
     expect(res.headers.get('cache-control')).toBe('no-cache')
 })

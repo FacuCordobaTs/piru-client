@@ -124,7 +124,8 @@ export function cspSitio(nonce: string, env: EnvPaginas, demo = false): string {
         `img-src 'self' data: blob: ${imagenes} https://pages.piru.app`,
         `media-src 'self' blob: ${imagenes}`,
         // 'self': el beacon de Cloudflare (`/cdn-cgi/rum`) va al mismo origen, que controla el Worker.
-        `connect-src 'self' ${api}`,
+        // `wss://` de la API: el WebSocket del pedido en grupo que arma el runtime en la página.
+        `connect-src 'self' ${api} ${api.replace(/^http/, 'ws')}`,
         `frame-src ${demo ? "'self' " : ''}https://www.google.com https://maps.google.com`,
         "worker-src 'none'",
         "manifest-src 'self'",

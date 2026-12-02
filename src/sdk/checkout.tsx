@@ -15,7 +15,6 @@ import {
     useMemo,
     useRef,
     useState,
-    type CSSProperties,
     type ReactNode,
 } from 'react'
 import {
@@ -37,6 +36,7 @@ import {
     Store,
     Tag,
     Truck,
+    Users,
     Wallet,
     X,
     Zap,
@@ -51,9 +51,11 @@ import {
     registrarEventoTrackingUnaVez,
 } from '@/lib/tracking'
 import { calcularTotalesCheckout, descuentoPuntosCheckout, itemsParaPedido, puntosDelPedido } from './checkoutDatos'
-import { CSS_CHECKOUT } from './checkoutEstilos'
+import { CSS_CHECKOUT, pielCheckout } from './checkoutEstilos'
 import { BuscadorDireccion, MapaDireccion } from './direccion'
-import { consultarPuntos, useCarrito, useCheckout, useLocal, useSitio, useTiendaInterna } from './hooks'
+import { cancelarConfirmacion, enviarCheckoutGrupo, grupoActivo, pedirConfirmacion, terminarGrupo } from './grupo'
+import { cantidadGrupo, totalGrupo, type PedidoGrupo } from './grupoDatos'
+import { consultarPuntos, useCarrito, useCheckout, useGrupoInterno, useLocal, useSitio, useTiendaInterna } from './hooks'
 import type { CheckoutEstilo, CheckoutVariante } from './tipos'
 
 type TipoPedido = 'delivery' | 'takeaway'
@@ -103,18 +105,6 @@ const TITULO_PASO: Record<PasoCheckout, string> = {
     ubicacion: 'Entrega o retiro',
     domicilio: '¿Casa o departamento?',
     extras: 'Pago y detalles',
-}
-
-const esHex = (v: string | undefined): v is string => !!v && /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(v)
-
-function textoSobre(hex: string): string {
-    const limpio = hex.replace('#', '')
-    const completo = limpio.length === 3 ? [...limpio].map((c) => c + c).join('') : limpio
-    const [r, g, b] = [0, 2, 4].map((i) => {
-        const c = parseInt(completo.slice(i, i + 2), 16) / 255
-        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-    })
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? '#141414' : '#ffffff'
 }
 
 const claveExito = (username: string) => `piruCheckoutPedido:${username}`
@@ -235,6 +225,53 @@ function hrefWhatsappPedido(
     return url.toString()
 }
 
+/** El éxito de un pedido en grupo, con el mismo formato que el de una compra individual. */
+function exitoDeGrupo(
+    pedido: PedidoGrupo,
+    datos: { horario: string | null; nombre: string } | null,
+    transferenciaAlias: string | null,
+    productos: { id: number; imagenUrl: string | null }[]
+): Exito {
+    const metodo = pedido.metodoPago
+    return {
+        pedidoId: pedido.pedidoId,
+        tipoPedido: pedido.tipoPedido,
+        total: pedido.total,
+        descuento: pedido.montoDescuento,
+        items: pedido.items.map((item) => ({
+            // A quién es cada cosa: el local lo ve en el mensaje y en el éxito.
+            nombre: `${item.nombre} (${item.clienteNombre})`,
+            cantidad: item.cantidad,
+            precio: item.precio,
+            subtotal: item.precio * item.cantidad,
+            opciones: [
+                ...item.agregados.map((a) => `+ ${a.nombre}`),
+                ...item.sin.map((n) => `Sin ${n}`),
+                ...(item.nota ? [`“${item.nota}”`] : []),
+            ],
+            imagenUrl: productos.find((p) => p.id === item.productoId)?.imagenUrl ?? null,
+            agregados: item.agregados,
+            sin: item.sin,
+            nota: item.nota,
+        })),
+        metodoPago: metodo,
+        aliasDinamico: pedido.aliasDinamico,
+        cvuDinamico: pedido.cvuDinamico,
+        transferenciaAlias: pedido.transferenciaAliasDestino ?? transferenciaAlias,
+        deliveryFee: pedido.deliveryFee,
+        horario: datos?.horario ?? null,
+        puntosGanados: 0,
+        puntosUsados: 0,
+        whatsappDestino: pedido.whatsappDestino,
+        estado: metodoEsMercadoPago(metodo) || metodoEsTransferencia(metodo) || metodo === 'transferencia' ? 'verifying' : 'confirmed',
+        estadoPedido: 'pending',
+        seguimientoUrl: null,
+        errorPago: null,
+        direccion: pedido.tipoPedido === 'delivery' ? (pedido.direccion ?? null) : null,
+        nombreCliente: pedido.nombreCliente ?? datos?.nombre ?? '',
+    }
+}
+
 function useBloqueoDeScroll(activo: boolean) {
     useEffect(() => {
         if (!activo) return
@@ -249,9 +286,15 @@ function useBloqueoDeScroll(activo: boolean) {
 export function PiruCheckout({
     variante = 'pasos',
     estilo,
+    interno = false,
 }: {
     variante?: CheckoutVariante
     estilo?: CheckoutEstilo
+    /**
+     * Lo monta el runtime cuando la página no incluyó el suyo y hace falta para un pedido en grupo
+     * (o para volver de Mercado Pago). No cuenta como el checkout de la página.
+     */
+    interno?: boolean
 }) {
     const tienda = useTiendaInterna()
     const config = tienda.get().config
@@ -270,7 +313,12 @@ export function PiruCheckout({
         () => itemsParaPedido(lineas, datos?.productos ?? []),
         [lineas, datos?.productos]
     )
-    const itemsTotal = Number(carrito.total) || 0
+    // Pedido en grupo (`grupo.ts`): se finaliza lo de todos. Sin canjes ni barrios cerrados, que
+    // la sala no cobra; los cupones, el envío, el horario y el pago son los mismos.
+    const grupo = useGrupoInterno()
+    const enGrupo = grupoActivo(grupo)
+    const itemsTotal = enGrupo ? totalGrupo(grupo.items) : Number(carrito.total) || 0
+    const cantidadItems = enGrupo ? cantidadGrupo(grupo.items) : carrito.count
 
     const [paso, setPaso] = useState(0)
     const [tipoPedido, setTipoPedido] = useState<TipoPedido>('delivery')
@@ -314,10 +362,13 @@ export function PiruCheckout({
     const codigoAuto = useRef<string | null>(null)
     const slotIdempotencia = useRef<string>('')
     const salirExitoRef = useRef<() => void>(() => {})
+    /** Lo que el pedido en grupo no devuelve y se muestra en el éxito. */
+    const datosGrupo = useRef<{ horario: string | null; nombre: string } | null>(null)
+    const pedidoGrupoVisto = useRef<number | null>(null)
 
     const direccionSoloTexto = datosCheckout?.direccionSoloTexto === true
-    const configPuntos = datosCheckout?.configuracionPuntos ?? null
-    const zonas = useMemo(() => datosCheckout?.zonasEspeciales ?? [], [datosCheckout?.zonasEspeciales])
+    const configPuntos = enGrupo ? null : (datosCheckout?.configuracionPuntos ?? null)
+    const zonas = useMemo(() => (enGrupo ? [] : (datosCheckout?.zonasEspeciales ?? [])), [enGrupo, datosCheckout?.zonasEspeciales])
     const sucursales = useMemo(() => datosCheckout?.sucursales ?? [], [datosCheckout?.sucursales])
     const franjas = useMemo(() => datosCheckout?.franjas ?? [], [datosCheckout?.franjas])
     const metodos = useMemo(() => local?.metodosPago ?? [], [local?.metodosPago])
@@ -336,21 +387,33 @@ export function PiruCheckout({
         setLng((valor) => valor ?? demoDireccion.lng)
     }, [demo, demoDireccion])
 
-    // Si el cliente ya dijo su celular para ver sus puntos, el checkout lo trae puesto.
+    // Si el cliente ya dijo su celular para ver sus puntos, el checkout lo trae puesto. En un
+    // pedido en grupo, los datos con los que la persona se sumó.
     useEffect(() => {
         if (!abierto || demo) return
-        const guardado = tienda.get().cliente?.telefono
+        const { cliente, grupo: actual } = tienda.get()
+        const guardado = actual?.telefono || cliente?.telefono
         if (guardado) setTelefono((valor) => (valor.trim() ? valor : guardado))
+        if (actual?.nombre) setNombre((valor) => (valor.trim() ? valor : actual.nombre))
     }, [abierto, demo, tienda])
 
     // El checkout existe en la página: `carrito.checkout()` lo abre en vez de navegar
-    // al checkout de la tienda estándar.
+    // al checkout de la tienda estándar. Su piel la usa también el pedido en grupo.
+    const pielGuardada = JSON.stringify(estilo ?? null)
     useEffect(() => {
+        if (interno) return
         tienda.set({ checkoutMontado: true })
         return () => {
             tienda.set({ checkoutMontado: false })
         }
-    }, [tienda])
+    }, [tienda, interno])
+    useEffect(() => {
+        if (interno) return
+        tienda.set({ checkoutEstilo: JSON.parse(pielGuardada) as CheckoutEstilo | null })
+        return () => {
+            tienda.set({ checkoutEstilo: null })
+        }
+    }, [tienda, interno, pielGuardada])
 
     // Vuelta de Mercado Pago: el backend nos devuelve con `?piru_pedido=<id>&piru_tipo=…`.
     useEffect(() => {
@@ -458,7 +521,7 @@ export function PiruCheckout({
             return
         }
         const normalizado = soloDigitos(telefono)
-        if (preview || !local?.sistemaPuntos || normalizado.length < 8) {
+        if (preview || enGrupo || !local?.sistemaPuntos || normalizado.length < 8) {
             setPuntos(null)
             setBuscandoPuntos(false)
             return
@@ -482,7 +545,7 @@ export function PiruCheckout({
             cancelado = true
             window.clearTimeout(timer)
         }
-    }, [telefono, local?.sistemaPuntos, config.api, config.restauranteId, preview, puntosTick, demo])
+    }, [telefono, local?.sistemaPuntos, config.api, config.restauranteId, preview, puntosTick, demo, enGrupo])
 
     // Zona de delivery: apenas hay coordenadas, el backend dice si está dentro y cuánto cuesta.
     useEffect(() => {
@@ -563,7 +626,7 @@ export function PiruCheckout({
     }, [idExito, tipoExito, estadoExito, config.api, preview])
 
     // Los canjes de productos del pedido van primero; el envío y el descuento usan lo que sobra.
-    const puntosCanjes = carrito.puntos
+    const puntosCanjes = enGrupo ? 0 : carrito.puntos
     const { libres: puntosActuales, faltan: faltanPuntos } = puntosDelPedido(puntos, puntosCanjes)
     const costoEnvio = configPuntos?.puntosEnvioGratis ?? 0
     const costoDescuento = configPuntos?.descuentoPuntosCosto ?? 0
@@ -614,23 +677,7 @@ export function PiruCheckout({
             ? horario
             : ''
 
-    const acentoBruto = estilo?.acento
-    const textoBruto = estilo?.texto
-    const superficieBruta = estilo?.superficie
-    const lineaBruta = estilo?.linea
-    const acento = esHex(acentoBruto) ? acentoBruto : '#141414'
-    const textoEstilo = esHex(textoBruto) ? textoBruto : '#141414'
-    const superficieEstilo = esHex(superficieBruta) ? superficieBruta : '#ffffff'
-    const lineaEstilo = esHex(lineaBruta) ? lineaBruta : '#e7e5e2'
-    const estiloCss = {
-        '--pc-acento': acento,
-        '--pc-acento-texto': textoSobre(acento),
-        '--pc-texto': textoEstilo,
-        '--pc-superficie': superficieEstilo,
-        '--pc-linea': lineaEstilo,
-        '--pc-radio': `${Math.max(0, Math.min(32, Number(estilo?.radio) || 18))}px`,
-        '--pc-fuente': estilo?.fuente || 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
-    } as CSSProperties
+    const estiloCss = pielCheckout(estilo)
     function cambiarTipo(nuevo: TipoPedido) {
         setTipoPedido(nuevo)
         setPaso(0)
@@ -812,6 +859,11 @@ export function PiruCheckout({
             tipoPedido === 'delivery' && tipoDomicilio === 'departamento'
                 ? `Piso ${piso.trim()} Dpto ${numeroDepartamento.trim()}${notas.trim() ? `\n${notas.trim()}` : ''}`
                 : notas.trim()
+
+        if (enGrupo) {
+            await confirmarGrupo(notasFinal)
+            return
+        }
 
         // La demo no crea el pedido: muestra el mensaje que le llegaría al local por WhatsApp, como
         // la tienda estándar (`armarPedidoDemo`). Es lo único que no se guarda ni se envía.
@@ -1030,6 +1082,53 @@ export function PiruCheckout({
         }
     }
 
+    /**
+     * Pedido en grupo: guarda en la sala los datos de entrega y pago (el backend los usa para crear
+     * el pedido) y pide que cada persona confirme su parte. El éxito llega con `grupo.pedido`.
+     */
+    async function confirmarGrupo(notasFinal: string) {
+        setEnviando(true)
+        setError(null)
+        const tracking = obtenerContextoTracking(config.username)
+        const delivery = tipoPedido === 'delivery'
+        const sucursalFinal = delivery
+            ? (sucursalDelivery ?? null)
+            : sucursales.length === 1
+              ? sucursales[0].id
+              : sucursalId
+        try {
+            await enviarCheckoutGrupo(tienda, {
+                tipoPedido,
+                nombre: nombre.trim(),
+                telefono: soloDigitos(telefono),
+                direccion: delivery ? direccion.trim() : '',
+                lat: delivery ? lat : null,
+                lng: delivery ? lng : null,
+                notas: notasFinal,
+                deliveryFee: delivery ? feeBase : 0,
+                zonaNombre: delivery ? zonaNombre : null,
+                itemsTotal: itemsTotal.toFixed(2),
+                total: totales.total.toFixed(2),
+                codigoDescuentoId: codigoId,
+                cuponEnvioGratis,
+                montoDescuento,
+                metodoPago,
+                horarioProgramado: horarioFinal,
+                sucursalId: sucursalFinal ?? null,
+                tipoDomicilio: delivery ? tipoDomicilio : null,
+                visitorId: obtenerVisitorId(),
+                sesionUuid: obtenerSesionTracking(config.username).sesionUuid,
+                ...(tracking?.campaniaSlug ? { campaniaSlug: tracking.campaniaSlug } : {}),
+                ...(tracking?.recetaToken ? { recetaToken: tracking.recetaToken } : {}),
+            })
+            datosGrupo.current = { horario: horarioFinal || null, nombre: nombre.trim() }
+            pedirConfirmacion(tienda)
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'No pudimos enviar el pedido del grupo. Probá de nuevo.')
+            setEnviando(false)
+        }
+    }
+
     /** Lleva al cliente a WhatsApp con el pedido ya creado. Devuelve false si no se pudo armar el envío. */
     async function abrirWhatsapp(pedido: Exito): Promise<boolean> {
         const telefono = soloDigitos(
@@ -1086,6 +1185,8 @@ export function PiruCheckout({
 
     function salirDelExito() {
         borrarExito(config.username)
+        // Del pedido en grupo ya no queda nada por hacer: el sitio vuelve a la compra individual.
+        if (tienda.get().grupo?.pedido) terminarGrupo(tienda)
         setExito(null)
         setPaso(0)
         setError(null)
@@ -1115,6 +1216,51 @@ export function PiruCheckout({
 
     salirExitoRef.current = salirDelExito
 
+    // Pedido en grupo creado: quien completó el checkout ve el mismo éxito que en una compra
+    // individual y sigue con el pago (Mercado Pago o WhatsApp).
+    const pedidoGrupo = grupo?.pagador ? grupo.pedido : null
+    useEffect(() => {
+        if (!pedidoGrupo || pedidoGrupoVisto.current === pedidoGrupo.pedidoId) return
+        pedidoGrupoVisto.current = pedidoGrupo.pedidoId
+        const nuevo = exitoDeGrupo(pedidoGrupo, datosGrupo.current, datosCheckout?.transferenciaAlias ?? null, datos?.productos ?? [])
+        setExito(nuevo)
+        setEnviando(false)
+        setError(null)
+        guardarExito(config.username, nuevo)
+        tienda.set({ checkoutAbierto: true })
+        registrarEventoTrackingUnaVez(config.restauranteId, config.username, 'purchase', `pedido-${nuevo.pedidoId}`, {
+            pedidoUnificadoId: nuevo.pedidoId,
+            valor: nuevo.total,
+            items: pedidoGrupo.items,
+            tipoPedido: nuevo.tipoPedido,
+            cantidadItems: pedidoGrupo.items.length,
+            grupal: true,
+        })
+        void (async () => {
+            if (enviarPorWhatsapp && (await abrirWhatsapp(nuevo))) return
+            if (metodoEsMercadoPago(nuevo.metodoPago)) await irAPagar(nuevo.pedidoId)
+        })()
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pedidoGrupo])
+
+    // Alguien canceló la confirmación (o la sala avisó un error): se puede volver a intentar.
+    const canceladaN = grupo?.cancelada?.n
+    const errorN = grupo?.error?.n
+    useEffect(() => {
+        if (!canceladaN || !enviando) return
+        const por = tienda.get().grupo?.cancelada?.por ?? 'Alguien'
+        const yo = tienda.get().grupo?.nombre
+        setEnviando(false)
+        setError(por === yo ? null : `${por} todavía está eligiendo y canceló la confirmación. Avisá y volvé a confirmar.`)
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [canceladaN])
+    useEffect(() => {
+        if (!errorN || !enviando || !enGrupo) return
+        setEnviando(false)
+        setError(tienda.get().grupo?.error?.texto ?? 'No pudimos crear el pedido del grupo.')
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [errorN])
+
     async function copiar(valor: string) {        try {
             await navigator.clipboard.writeText(valor)
             setCopiado(valor)
@@ -1126,12 +1272,15 @@ export function PiruCheckout({
 
     if (!abierto) return null
 
-    const sinItems = carrito.count === 0 && !exito
+    const sinItems = cantidadItems === 0 && !exito
+    const confirmacionGrupo = enGrupo && grupo.pagador ? grupo.confirmacion : null
+    const confirmados = confirmacionGrupo?.confirmaciones.filter((c) => c.confirmado).length ?? 0
+    const esperandoGrupo = enGrupo && enviando
     const resumen = (
         <div className="piru-checkout-resumen" aria-label="Resumen del pedido">
             <div className="piru-checkout-resumen-fila">
                 <span>
-                    Subtotal · {carrito.count} {carrito.count === 1 ? 'ítem' : 'ítems'}
+                    Subtotal · {cantidadItems} {cantidadItems === 1 ? 'ítem' : 'ítems'}
                 </span>
                 <span>{formatoPesos(totales.subtotal)}</span>
             </div>
@@ -1770,7 +1919,57 @@ export function PiruCheckout({
                         </p>
                     )}
 
-                    {exito ? (
+                    {enGrupo && !exito && !esperandoGrupo && (
+                        <p className="piru-checkout-aviso info">
+                            <Users size={16} aria-hidden />
+                            <span>
+                                Finalizás el pedido de todo el grupo
+                                {grupo.personas.length > 1 ? ` (${grupo.personas.length} personas)` : ''}: completás la entrega y el
+                                pago, y cada uno confirma su parte.
+                            </span>
+                        </p>
+                    )}
+
+                    {esperandoGrupo && !exito ? (
+                        <div className="piru-checkout-exito" aria-live="polite">
+                            <div className="piru-checkout-exito-icono" style={{ color: 'var(--pc-texto)' }}>
+                                <Loader2 className="piru-checkout-spin" size={26} />
+                            </div>
+                            <h2>
+                                {confirmacionGrupo && confirmacionGrupo.confirmaciones.length > 1
+                                    ? `Confirmaron ${confirmados} de ${confirmacionGrupo.confirmaciones.length}`
+                                    : 'Enviando el pedido'}
+                            </h2>
+                            <p>
+                                {confirmacionGrupo && confirmacionGrupo.confirmaciones.length > 1
+                                    ? 'Cada uno confirma que ya eligió lo suyo. Cuando confirmen todos, el pedido sale solo.'
+                                    : 'Un segundo…'}
+                            </p>
+                            {confirmacionGrupo && confirmacionGrupo.confirmaciones.length > 1 && (
+                                <ul className="piru-checkout-lineas">
+                                    {confirmacionGrupo.confirmaciones.map((c) => (
+                                        <li key={c.clienteId}>
+                                            <span className="piru-checkout-lineas-texto">
+                                                <strong>{c.clienteId === grupo.clienteId ? `${c.nombre} (vos)` : c.nombre}</strong>
+                                            </span>
+                                            <span className="piru-checkout-lineas-precio">
+                                                {c.confirmado ? (
+                                                    <Check size={16} aria-label="Confirmó" />
+                                                ) : (
+                                                    <Clock size={16} aria-label="Falta confirmar" />
+                                                )}
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                            {confirmacionGrupo && (
+                                <button type="button" className="piru-checkout-boton secundario" onClick={() => cancelarConfirmacion(tienda)}>
+                                    Cancelar y seguir eligiendo
+                                </button>
+                            )}
+                        </div>
+                    ) : exito ? (
                         <Exito
                             exito={exito}
                             localNombre={local?.nombre ?? null}
@@ -1820,7 +2019,7 @@ export function PiruCheckout({
                     )}
                 </div>
 
-                {!exito && !sinItems && (
+                {!exito && !sinItems && !esperandoGrupo && (
                     <div className="piru-checkout-pie">
                         <div className="piru-checkout-total-pie">
                             <span>Total</span>
@@ -1828,20 +2027,22 @@ export function PiruCheckout({
                         </div>
                         <button
                             type="button"
-                            className={`piru-checkout-boton${botonWhatsapp ? ' whatsapp' : ''}`}
+                            className={`piru-checkout-boton${botonWhatsapp && !enGrupo ? ' whatsapp' : ''}`}
                             onClick={() => (enPasos ? avanzar() : void confirmar())}
                             disabled={enviando || verificandoZona}
                         >
                             {enviando ? (
                                 <Loader2 className="piru-checkout-spin" size={18} />
                             ) : (
-                                botonWhatsapp && <MessageCircle size={18} aria-hidden />
+                                botonWhatsapp && !enGrupo && <MessageCircle size={18} aria-hidden />
                             )}
                             {enviando
                                 ? 'Enviando pedido…'
                                 : enPasos && paso < pasos.length - 1
                                   ? 'Siguiente'
-                                  : botonWhatsapp
+                                  : enGrupo
+                                    ? 'Confirmar pedido del grupo'
+                                    : botonWhatsapp
                                     ? 'Enviar pedido al WhatsApp'
                                     : estilo?.textoConfirmar || 'Confirmar pedido'}
                         </button>

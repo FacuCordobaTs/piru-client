@@ -15,6 +15,20 @@ import {
 import { hidratarCarrito } from '../src/features/tienda/carritoPaginas'
 import type { ProductoTienda } from '../src/features/tienda/datos'
 import { calcularTotalesCheckout, descuentoPuntosCheckout, itemsParaPedido, puntosDelPedido } from '../src/sdk/checkoutDatos'
+import {
+    esMio,
+    idDeClaveGrupo,
+    itemsPorPersona,
+    leerItemsGrupo,
+    leerPedidoGrupo,
+    lineasDeGrupo,
+    linkDelGrupo,
+    mismaEleccion,
+    payloadAgregar,
+    TOKEN_GRUPO,
+    totalGrupo,
+    type ItemGrupo,
+} from '../src/sdk/grupoDatos'
 
 const respuesta = (): RespuestaTienda => ({
     restaurante: {
@@ -252,5 +266,138 @@ describe('checkout de Páginas', () => {
             total: 11200,
         })
         expect(calcularTotalesCheckout({ itemsTotal: 10000, deliveryFee: 1900, canjeEnvio: true, descuentoPuntos: 500, descuento: 0 }).total).toBe(9500)
+    })
+})
+
+describe('pedido en grupo de Páginas', () => {
+    const datos = normalizarTienda(respuesta())
+    const doble = datos.productos.find((p) => p.id === 2)!
+    const yo = { nombre: 'Facu', telefono: '5493424879437' }
+    const item = (extra: Partial<ItemGrupo> = {}): ItemGrupo => ({
+        id: 7,
+        productoId: 2,
+        clienteNombre: 'Facu',
+        clienteTelefono: '3424879437',
+        cantidad: 2,
+        precioUnitario: '9700.00',
+        nombreProducto: 'Doble - Doble',
+        imagenUrl: null,
+        ingredientesExcluidos: [9],
+        ingredientesExcluidosNombres: ['Cebolla'],
+        agregados: [{ id: 5, nombre: 'Cheddar', precio: '700.00' }],
+        nota: null,
+        varianteId: 22,
+        varianteNombre: 'Doble',
+        varianteSecundariaId: null,
+        varianteSecundariaNombre: null,
+        ...extra,
+    })
+
+    test('lee los ítems de la sala y descarta lo que no tiene forma', () => {
+        const [leido, ...resto] = leerItemsGrupo([
+            { id: 7, productoId: 2, clienteNombre: ' Ana ', cantidad: 1, precioUnitario: '9700', agregados: [{ id: 5, nombre: 'Cheddar', precio: 700 }, { nombre: 'sin id' }] },
+            { id: 0, productoId: 2, cantidad: 1 },
+            'basura',
+        ])
+        expect(resto).toHaveLength(0)
+        expect(leido.clienteNombre).toBe('Ana')
+        expect(leido.precioUnitario).toBe('9700.00')
+        expect(leido.agregados).toEqual([{ id: 5, nombre: 'Cheddar', precio: '700.00' }])
+        expect(leerItemsGrupo(null)).toEqual([])
+    })
+
+    test('reconoce lo mío por celular (con o sin 54 9) y, sin celular, por nombre', () => {
+        expect(esMio(item(), yo)).toBe(true)
+        expect(esMio(item({ clienteTelefono: '3415550000' }), yo)).toBe(false)
+        expect(esMio(item({ clienteTelefono: null, clienteNombre: ' facú ' }), yo)).toBe(true)
+        expect(esMio(item({ clienteTelefono: null, clienteNombre: 'Ana' }), yo)).toBe(false)
+    })
+
+    test('la misma elección suma cantidad; otra variante o nota es otro ítem', () => {
+        const linea = { productoId: 2, varianteId: 22, agregados: [5], ingredientesExcluidos: [9] }
+        expect(mismaEleccion(item(), linea)).toBe(true)
+        expect(mismaEleccion(item(), { ...linea, varianteId: 21 })).toBe(false)
+        expect(mismaEleccion(item(), { ...linea, nota: 'bien cocida' })).toBe(false)
+        expect(mismaEleccion(item(), { ...linea, agregados: [] })).toBe(false)
+    })
+
+    test('AGREGAR_ITEM lleva el precio como la tienda estándar: descuento a la base, extras aparte', () => {
+        const linea = { productoId: 2, varianteId: 22, agregados: [5], ingredientesExcluidos: [9], nota: 'sin sal' }
+        const payload = payloadAgregar(doble, linea, 2, yo)
+        expect(payload).toMatchObject({
+            productoId: 2,
+            clienteNombre: 'Facu',
+            clienteTelefono: '5493424879437',
+            cantidad: 2,
+            precioUnitario: '9700.00',
+            varianteId: 22,
+            varianteNombre: 'Doble',
+            agregados: [{ id: 5, nombre: 'Cheddar', precio: '700.00' }],
+            ingredientesExcluidos: [9],
+            nota: 'sin sal',
+        })
+    })
+
+    test('los ítems de la sala son líneas del carrito del sitio', () => {
+        const [linea] = lineasDeGrupo([item()], datos.productos)
+        expect(linea).toMatchObject({
+            key: 'grupo-7',
+            productoId: 2,
+            nombre: 'Doble',
+            cantidad: 2,
+            opciones: ['Doble', '+ Cheddar', 'Sin Cebolla'],
+            precioUnitario: 9700,
+            subtotal: 19400,
+            disponible: true,
+            canje: false,
+        })
+        expect(idDeClaveGrupo(linea.key)).toBe(7)
+        expect(idDeClaveGrupo('2|22||')).toBeNull()
+        // Sin la carta, el nombre sale de la sala sin las variantes pegadas.
+        const [sinCarta] = lineasDeGrupo([item()], null)
+        expect(sinCarta.nombre).toBe('Doble')
+        expect(sinCarta.opciones).toEqual(['Doble', '+ Cheddar', 'Sin Cebolla'])
+        // Un producto que se dio de baja deja de estar disponible: bloquea el checkout.
+        const [baja] = lineasDeGrupo([item({ productoId: 999 })], datos.productos)
+        expect(baja.disponible).toBe(false)
+        expect(motivoBloqueo([baja], datos.local)).toBe('unavailable')
+        expect(totalGrupo([item(), item({ id: 8, cantidad: 1, precioUnitario: '3000' })])).toBe(22400)
+    })
+
+    test('agrupa por persona, primero lo mío', () => {
+        const grupos = itemsPorPersona([item({ id: 1, clienteNombre: 'Ana', clienteTelefono: '3415550000' }), item({ id: 2 })], yo)
+        expect(grupos.map((g) => [g.nombre, g.mio, g.total])).toEqual([
+            ['Facu', true, 19400],
+            ['Ana', false, 19400],
+        ])
+    })
+
+    test('el pedido creado sólo trae los datos de entrega para quien pagó', () => {
+        const bruto = {
+            pedidoId: 55,
+            tipoPedido: 'delivery',
+            total: '23300.00',
+            nombreCliente: 'Facu',
+            telefono: '3424879437',
+            direccion: 'San Martín 1234',
+            metodoPago: 'cash',
+            items: [{ productoId: 2, nombre: 'Doble - Doble', cantidad: 2, precio: '9700.00', clienteNombre: 'Ana' }],
+        }
+        const ajeno = leerPedidoGrupo(bruto, false)!
+        expect(ajeno.pedidoId).toBe(55)
+        expect(ajeno.total).toBe(23300)
+        expect(ajeno.items[0]).toMatchObject({ productoId: 2, nombre: 'Doble - Doble', cantidad: 2, precio: 9700, clienteNombre: 'Ana' })
+        expect('direccion' in ajeno).toBe(false)
+        expect(JSON.stringify(ajeno)).not.toContain('3424879437')
+        expect(leerPedidoGrupo(bruto, true)?.direccion).toBe('San Martín 1234')
+        expect(leerPedidoGrupo({ total: 1 }, true)).toBeNull()
+    })
+
+    test('el link para sumarse es la misma página con ?grupo=', () => {
+        const token = '0b7f1c2e-9a3d-4c5b-8e6f-1a2b3c4d5e6f'
+        expect(linkDelGrupo('https://pruebaa.piru.app', '/', token)).toBe(`https://pruebaa.piru.app/?grupo=${token}`)
+        expect(linkDelGrupo('https://pruebaa.piru.app', '/carta', token)).toBe(`https://pruebaa.piru.app/carta?grupo=${token}`)
+        expect(TOKEN_GRUPO.test(token)).toBe(true)
+        expect(TOKEN_GRUPO.test('admin')).toBe(false)
     })
 })

@@ -306,7 +306,10 @@ export interface CarritoApi {
     blockReason: MotivoBloqueo
     submitting: boolean
     error: string | null
-    /** Activa el checkout de Piru incluido en la página (`<PiruCheckout />`). Sin él, navega a la tienda estándar. */
+    /**
+     * Activa el checkout de Piru incluido en la página (`<PiruCheckout />`). Sin él, navega a la
+     * tienda estándar. En un pedido en grupo abre el pedido de todos.
+     */
     checkout(): Promise<void>
 }
 
@@ -396,13 +399,23 @@ export interface Checkout {
 }
 
 /**
- * El pedido en grupo ("pedir entre varios"): se crea un link para compartir y cada persona elige
- * lo suyo desde su celular. Lo arma Piru en la tienda estándar; la página sólo ofrece el botón.
+ * El pedido en grupo ("pedir entre varios"), en la misma página: se crea un link a esta misma URL
+ * (`?grupo=…`) para compartir y cada persona elige lo suyo con el diseño del sitio. Mientras dura,
+ * `useCarrito()` es la parte de cada persona y "Pedir" (`carrito.checkout()`) abre el pedido de
+ * todos; quien finaliza completa el checkout de la página y el resto confirma su parte. Lo arma
+ * Piru (runtime): la página sólo ofrece el botón.
  */
 export interface PedidoGrupal {
     /** La tienda cargó y no está pausada: se puede armar un pedido en grupo. */
     disponible: boolean
-    /** Lleva a crear el pedido en grupo (en la tienda de Piru). En la vista previa del editor no navega. */
+    /** Esta pestaña está en un pedido en grupo: el carrito es la parte de esta persona. */
+    activo: boolean
+    /** Personas conectadas al grupo (0 si no hay uno en curso). */
+    personas: number
+    /**
+     * Crea el pedido en grupo en esta página (o abre el que está en curso). En la vista previa del
+     * editor y en la demo avisa en vez de crearlo.
+     */
     abrir(): void
 }
 
@@ -424,7 +437,7 @@ export interface ApiTienda {
     useNavegacionCarta(cantidad: number): NavegacionCarta
     /** Abre y cierra el checkout que vive en la página (`<PiruCheckout />`). */
     useCheckout(): Checkout
-    /** Pedir entre varios: abre el armado del pedido en grupo de Piru. */
+    /** Pedir entre varios: arma el pedido en grupo de Piru en esta misma página. */
     usePedidoGrupal(): PedidoGrupal
     /** $2.000 o $2.000,50. */
     formatPesos(valor: number | string): string

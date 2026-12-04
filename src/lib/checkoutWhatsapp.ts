@@ -8,6 +8,7 @@ type RestaurantWhatsappData = {
     telefono?: string | null
     comprobantesWhatsapp?: string | null
     transferenciaAlias?: string | null
+    envioCobraCadeteria?: boolean | null
 }
 
 function waMeDigits(phone: string | null | undefined): string | null {
@@ -60,6 +61,7 @@ export async function redirectPedidoAlWhatsapp(
         restaurantDireccion: restaurante?.direccion,
         effectiveMetodo,
         transferenciaAlias: transferenciaAliasDestino?.trim() || restaurante?.transferenciaAlias,
+        envioCobraCadeteria: restaurante?.envioCobraCadeteria,
     })
     // Evitamos el redirect intermedio de wa.me: en algunos handoffs hacia
     // WhatsApp Desktop degrada caracteres Unicode. El endpoint web recibe el

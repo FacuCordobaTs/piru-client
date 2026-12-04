@@ -21,6 +21,7 @@ interface Restaurante extends RestauranteTienda {
   disenoAlternativo?: boolean | null
   direccion?: string | null
   direccionSoloTexto?: boolean | null
+  envioCobraCadeteria?: boolean | null
   colorPrimario?: string | null
   colorSecundario?: string | null
   usarColorUnico?: boolean | null

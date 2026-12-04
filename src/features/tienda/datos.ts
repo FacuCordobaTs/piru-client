@@ -21,6 +21,8 @@ export interface RestaurantePublico extends RestauranteTienda {
     direccionLat?: string | number | null
     direccionLng?: string | number | null
     direccionSoloTexto?: boolean
+    /** El envío lo cobra la cadetería: un envío en $0 se muestra como "Se paga al cadete". */
+    envioCobraCadeteria?: boolean
     deliveryEnabled?: boolean
     takeawayEnabled?: boolean
     permitirPedidosProgramados?: boolean

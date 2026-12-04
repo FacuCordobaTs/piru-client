@@ -105,6 +105,8 @@ export type ZonaEspecialCheckout = {
 
 export type DatosCheckout = {
     direccionSoloTexto: boolean
+    /** El envío lo cobra la cadetería: la tienda no lo suma y lo muestra como "Se paga al cadete". */
+    envioCobraCadeteria: boolean
     avisosWhatsappClienteEnabled: boolean
     comprobantesWhatsapp: string | null
     transferenciaAlias: string | null
@@ -376,6 +378,7 @@ export function normalizarTienda(respuesta: RespuestaTienda, ahora = new Date(),
     const tiendaBruta = leerTienda(r.tienda)
     const checkout: DatosCheckout = {
         direccionSoloTexto: r.direccionSoloTexto === true,
+        envioCobraCadeteria: r.envioCobraCadeteria === true,
         avisosWhatsappClienteEnabled: r.avisosWhatsappClienteEnabled !== false,
         comprobantesWhatsapp: texto(r.comprobantesWhatsapp),
         transferenciaAlias: texto(r.transferenciaAlias),

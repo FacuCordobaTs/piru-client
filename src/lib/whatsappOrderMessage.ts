@@ -1,3 +1,4 @@
+import { textoEnvioSinCargo } from './envio'
 import { orderItemDisplayName, parseAgregadosList, orderItemLineSubtotalSession } from './orderSummaryItem'
 
 /**
@@ -17,6 +18,8 @@ type BuildArgs = {
     effectiveMetodo: string
     /** Alias fijo del local (para transferencia manual). */
     transferenciaAlias?: string | null
+    /** El envío lo cobra la cadetería: un envío en $0 no es "Gratis". */
+    envioCobraCadeteria?: boolean | null
 }
 
 const money = (n: number): string => `$${Math.round(n).toLocaleString('es-AR')}`
@@ -67,7 +70,7 @@ function paymentLine(orderInfo: any, effectiveMetodo: string, transferenciaAlias
 }
 
 export function buildWhatsappOrderMessage(orderInfo: any, args: BuildArgs): string {
-    const { restaurantName, restaurantDireccion, effectiveMetodo, transferenciaAlias } = args
+    const { restaurantName, restaurantDireccion, effectiveMetodo, transferenciaAlias, envioCobraCadeteria } = args
     const items: any[] = Array.isArray(orderInfo?.items) ? orderInfo.items : []
     const esDelivery = orderInfo?.tipoPedido === 'delivery'
 
@@ -119,7 +122,7 @@ export function buildWhatsappOrderMessage(orderInfo: any, args: BuildArgs): stri
 
     L.push(`*${EMOJI.resumen} Resumen*`)
     L.push(`Subtotal: ${money(subtotal)}`)
-    if (esDelivery) L.push(`Envío${orderInfo?.zonaNombre ? ` (${orderInfo.zonaNombre})` : ''}: ${deliveryFee === 0 ? 'Gratis' : money(deliveryFee)}`)
+    if (esDelivery) L.push(`Envío${orderInfo?.zonaNombre ? ` (${orderInfo.zonaNombre})` : ''}: ${deliveryFee === 0 ? textoEnvioSinCargo(envioCobraCadeteria) : money(deliveryFee)}`)
     if (descuento > 0) L.push(`Descuento: -${money(descuento)}`)
     L.push(`*Total: ${money(total)}*`)
     L.push('')

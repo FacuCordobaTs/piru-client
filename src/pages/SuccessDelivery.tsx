@@ -10,6 +10,7 @@ import { configurarGtm, configurarMetaPixel } from '@/lib/tracking'
 import { rutaTienda, usernameSitio } from '@/store-sites/actual'
 import { leerVueltaSitio } from '@/features/tienda/carritoPaginas'
 import { initMercadoPago, CardPayment } from '@mercadopago/sdk-react'
+import { textoEnvioSinCargo } from '@/lib/envio'
 
 const MP_CHECKOUT_LAUNCHED_KEY = 'mpCheckoutLaunchedPedidoId'
 
@@ -377,7 +378,7 @@ const SuccessDelivery = () => {
                         <div className="flex justify-between items-center py-4 border-t border-gray-100">
                             <span className="text-sm text-gray-400">Envío</span>
                             <span className="text-sm font-medium tabular-nums text-gray-800">
-                                {parseFloat(String(deliveryFee ?? 0)) === 0 ? 'Gratis' : `$${parseFloat(String(deliveryFee)).toFixed(2)}`}
+                                {parseFloat(String(deliveryFee ?? 0)) === 0 ? textoEnvioSinCargo(restauranteData?.envioCobraCadeteria) : `$${parseFloat(String(deliveryFee)).toFixed(2)}`}
                             </span>
                         </div>
                     )}

@@ -10,6 +10,7 @@ import { AddressMapPreview } from '@/components/AddressMapPreview'
 import type { CheckoutDeliveryData, CheckoutEditSemaphore } from '@/features/tienda/checkout'
 import type { contextoParaPedidoMarketing } from '@/lib/tracking'
 import type { CheckoutDemo } from '@/lib/demo'
+import { ENVIO_SE_PAGA_AL_CADETE, textoEnvioSinCargo } from '@/lib/envio'
 
 type MetodoPublico = { id: string; label: string; automatico: boolean }
 type FranjaHorario = { id: number; nombre: string; horaInicio: string; horaFin: string }
@@ -333,6 +334,7 @@ export function CheckoutDeliveryGrupal({
 
   const codigoDescuentoEnabled = !restauranteData || restauranteData.codigoDescuentoEnabled === true
   const direccionSoloTexto = direccionSoloTextoProp === true || restauranteData?.direccionSoloTexto === true
+  const envioCobraCadeteria = restauranteData?.envioCobraCadeteria === true
   const deliveryFeeOriginal = zonaDeliveryFee !== null
     ? zonaDeliveryFee
     : (direccionSoloTexto ? (parseFloat(restauranteData?.deliveryFee ?? '0') || 0) : 0)
@@ -1129,7 +1131,7 @@ export function CheckoutDeliveryGrupal({
                     <span className="text-sm font-medium text-foreground">Envío{zonaNombre ? ` · ${zonaNombre}` : ''}</span>
                   </div>
                   <span className="text-sm font-bold">
-                    {deliveryFee === 0 ? 'Gratis' : `$${deliveryFee.toFixed(0)}`}
+                    {deliveryFee === 0 ? textoEnvioSinCargo(envioCobraCadeteria) : `$${deliveryFee.toFixed(0)}`}
                   </span>
                 </div>
               ) : null}
@@ -1763,6 +1765,12 @@ export function CheckoutDeliveryGrupal({
         <div className="flex justify-between text-sm">
           <span className="text-muted-foreground">Delivery</span>
           <span className="font-semibold tabular-nums">{pesos(feeBase)}</span>
+        </div>
+      )}
+      {tipoPedido === 'delivery' && feeBase === 0 && envioCobraCadeteria && (
+        <div className="flex justify-between text-sm">
+          <span className="text-muted-foreground">Delivery</span>
+          <span className="font-semibold">{ENVIO_SE_PAGA_AL_CADETE}</span>
         </div>
       )}
       {canjeEnvioActivo && feeBase > 0 && (

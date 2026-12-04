@@ -57,6 +57,7 @@ import { cancelarConfirmacion, enviarCheckoutGrupo, grupoActivo, pedirConfirmaci
 import { cantidadGrupo, totalGrupo, type PedidoGrupo } from './grupoDatos'
 import { consultarPuntos, useCarrito, useCheckout, useGrupoInterno, useLocal, useSitio, useTiendaInterna } from './hooks'
 import type { CheckoutEstilo, CheckoutVariante } from './tipos'
+import { ENVIO_SE_PAGA_AL_CADETE, textoEnvioSinCargo } from '@/lib/envio'
 
 type TipoPedido = 'delivery' | 'takeaway'
 type PasoCheckout = 'tipo' | 'datos' | 'ubicacion' | 'domicilio' | 'extras'
@@ -185,7 +186,7 @@ function metodoParaWhatsapp(exito: Exito) {
 function hrefWhatsappPedido(
     exito: Exito,
     telefono: string,
-    local: { nombre?: string | null; direccion?: string | null },
+    local: { nombre?: string | null; direccion?: string | null; envioCobraCadeteria?: boolean | null },
     mercadoPagoCheckoutUrl?: string
 ): string | null {
     if (telefono.length < 8) return null
@@ -215,6 +216,7 @@ function hrefWhatsappPedido(
         {
             restaurantName: local.nombre,
             restaurantDireccion: local.direccion,
+            envioCobraCadeteria: local.envioCobraCadeteria,
             effectiveMetodo: metodoParaWhatsapp(exito),
             transferenciaAlias: exito.transferenciaAlias,
         }
@@ -367,6 +369,7 @@ export function PiruCheckout({
     const pedidoGrupoVisto = useRef<number | null>(null)
 
     const direccionSoloTexto = datosCheckout?.direccionSoloTexto === true
+    const envioCobraCadeteria = datosCheckout?.envioCobraCadeteria === true
     const configPuntos = enGrupo ? null : (datosCheckout?.configuracionPuntos ?? null)
     const zonas = useMemo(() => (enGrupo ? [] : (datosCheckout?.zonasEspeciales ?? [])), [enGrupo, datosCheckout?.zonasEspeciales])
     const sucursales = useMemo(() => datosCheckout?.sucursales ?? [], [datosCheckout?.sucursales])
@@ -1152,7 +1155,7 @@ export function PiruCheckout({
                 return false
             }
         }
-        const href = hrefWhatsappPedido(pedido, telefono, { nombre: local?.nombre, direccion: local?.direccion }, mercadoPagoUrl)
+        const href = hrefWhatsappPedido(pedido, telefono, { nombre: local?.nombre, direccion: local?.direccion, envioCobraCadeteria }, mercadoPagoUrl)
         if (!href) return false
         window.location.assign(href)
         return true
@@ -1288,6 +1291,12 @@ export function PiruCheckout({
                 <div className="piru-checkout-resumen-fila">
                     <span>Envío{zonaNombre ? ` · ${zonaNombre}` : ''}</span>
                     <span>{formatoPesos(totales.envio)}</span>
+                </div>
+            )}
+            {tipoPedido === 'delivery' && totales.envio === 0 && envioCobraCadeteria && (
+                <div className="piru-checkout-resumen-fila">
+                    <span>Envío</span>
+                    <span>{ENVIO_SE_PAGA_AL_CADETE}</span>
                 </div>
             )}
             {canjeEnvioActivo && feeBase > 0 && (
@@ -1488,7 +1497,7 @@ export function PiruCheckout({
                             <p className="piru-checkout-envio">
                                 <Truck size={16} aria-hidden />
                                 <span>Envío{zonaNombre ? ` · ${zonaNombre}` : ''}</span>
-                                <strong>{feeBase > 0 ? formatoPesos(feeBase) : 'Gratis'}</strong>
+                                <strong>{feeBase > 0 ? formatoPesos(feeBase) : textoEnvioSinCargo(envioCobraCadeteria)}</strong>
                             </p>
                         ) : null
                     )}
@@ -1496,7 +1505,7 @@ export function PiruCheckout({
                         <p className="piru-checkout-envio">
                             <Truck size={16} aria-hidden />
                             <span>Envío</span>
-                            <strong>{feeBase > 0 ? formatoPesos(feeBase) : 'Gratis'}</strong>
+                            <strong>{feeBase > 0 ? formatoPesos(feeBase) : textoEnvioSinCargo(envioCobraCadeteria)}</strong>
                         </p>
                     )}
                 </>
@@ -1853,7 +1862,7 @@ export function PiruCheckout({
         exito?.whatsappDestino || datosCheckout?.comprobantesWhatsapp || local?.telefono || ''
     )
     const whatsappHref = exito
-        ? hrefWhatsappPedido(exito, telefonoWhatsapp, { nombre: local?.nombre, direccion: local?.direccion })
+        ? hrefWhatsappPedido(exito, telefonoWhatsapp, { nombre: local?.nombre, direccion: local?.direccion, envioCobraCadeteria })
         : null
     const botonWhatsapp = enviarPorWhatsapp && !demo && (!enPasos || paso === pasos.length - 1)
     const mostrarWhatsapp =

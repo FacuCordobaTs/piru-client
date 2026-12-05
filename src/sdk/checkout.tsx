@@ -57,7 +57,7 @@ import { cancelarConfirmacion, enviarCheckoutGrupo, grupoActivo, pedirConfirmaci
 import { cantidadGrupo, totalGrupo, type PedidoGrupo } from './grupoDatos'
 import { consultarPuntos, useCarrito, useCheckout, useGrupoInterno, useLocal, useSitio, useTiendaInterna } from './hooks'
 import type { CheckoutEstilo, CheckoutVariante } from './tipos'
-import { ENVIO_SE_PAGA_AL_CADETE, textoEnvioSinCargo } from '@/lib/envio'
+import { ENVIO_A_COORDINAR, ENVIO_A_COORDINAR_AYUDA, ENVIO_A_COORDINAR_VALOR, ENVIO_SE_PAGA_AL_CADETE, textoEnvioSinCargo } from '@/lib/envio'
 
 type TipoPedido = 'delivery' | 'takeaway'
 type PasoCheckout = 'tipo' | 'datos' | 'ubicacion' | 'domicilio' | 'extras'
@@ -87,6 +87,8 @@ type Exito = {
     cvuDinamico: string | null
     transferenciaAlias: string | null
     deliveryFee: number
+    /** Delivery fuera de las zonas: el envío se acuerda por WhatsApp. */
+    envioACoordinar?: boolean
     horario: string | null
     puntosGanados: number
     puntosUsados: number
@@ -197,6 +199,7 @@ function hrefWhatsappPedido(
             total: exito.total,
             montoDescuento: exito.descuento,
             deliveryFee: exito.deliveryFee,
+            envioACoordinar: exito.envioACoordinar === true,
             metodoPago: exito.metodoPago,
             aliasDinamico: exito.aliasDinamico,
             cvuDinamico: exito.cvuDinamico,
@@ -342,6 +345,7 @@ export function PiruCheckout({
     const [zonaNombre, setZonaNombre] = useState<string | null>(null)
     const [sucursalDelivery, setSucursalDelivery] = useState<number | null>(null)
     const [fueraDeZona, setFueraDeZona] = useState(false)
+    const [envioACoordinar, setEnvioACoordinar] = useState(false)
     const [verificandoZona, setVerificandoZona] = useState(false)
     const [puntos, setPuntos] = useState<number | null>(demo ? CLIENTA_DEMO.puntos : null)
     const [buscandoPuntos, setBuscandoPuntos] = useState(false)
@@ -560,13 +564,16 @@ export function PiruCheckout({
         })
             .then((r) => r.json())
             .then((data) => {
-                if (data?.code === 'FUERA_DE_ZONA') {
+                // El pedido en grupo no acepta «Coordinar el envío»: fuera de zona es fuera de zona.
+                if (data?.code === 'FUERA_DE_ZONA' || (data?.envioACoordinar === true && enGrupo)) {
                     setFueraDeZona(true)
+                    setEnvioACoordinar(false)
                     setZonaDeliveryFee(null)
                     setZonaNombre(null)
                     setSucursalDelivery(null)
                 } else if (data?.success) {
                     setFueraDeZona(false)
+                    setEnvioACoordinar(data.envioACoordinar === true)
                     setZonaDeliveryFee(Number(data.deliveryFee) || 0)
                     setZonaNombre(data.zonaNombre || null)
                     setSucursalDelivery(data.sucursalId ?? null)
@@ -579,7 +586,7 @@ export function PiruCheckout({
                 if (!controlador.signal.aborted) setVerificandoZona(false)
             })
         return () => controlador.abort()
-    }, [lat, lng, tipoPedido, zonaEspecialId, direccionSoloTexto, config.api, config.restauranteId, preview])
+    }, [lat, lng, tipoPedido, zonaEspecialId, direccionSoloTexto, config.api, config.restauranteId, preview, enGrupo])
 
     // Código promocional que viene en un link de campaña.
     useEffect(() => {
@@ -650,6 +657,7 @@ export function PiruCheckout({
     const descuentoPuntosValor = canjeDescuentoActivo ? descuentoPuntosCheckout(configPuntos, itemsTotal) : 0
 
     const zonaEspecial = zonas.find((z) => z.id === zonaEspecialId) ?? null
+    const envioCoordinado = tipoPedido === 'delivery' && !zonaEspecial && envioACoordinar
     const feeBase =
         tipoPedido === 'delivery'
             ? zonaEspecial
@@ -698,6 +706,7 @@ export function PiruCheckout({
         setZonaDeliveryFee(null)
         setZonaNombre(null)
         setFueraDeZona(false)
+        setEnvioACoordinar(false)
         setSucursalDelivery(null)
     }
 
@@ -1039,6 +1048,7 @@ export function PiruCheckout({
                 cvuDinamico: data.data.cvuDinamico ?? null,
                 transferenciaAlias: data.data.transferenciaAliasDestino ?? datosCheckout?.transferenciaAlias ?? null,
                 deliveryFee: parseFloat(data.data.deliveryFee) || 0,
+                envioACoordinar: data.data.envioACoordinar === true,
                 horario: data.data.horarioProgramado || horarioFinal || null,
                 puntosGanados: Number(data.data.puntosGanados) || 0,
                 puntosUsados: Number(data.data.puntosUsados) || 0,
@@ -1212,6 +1222,7 @@ export function PiruCheckout({
         setZonaNombre(null)
         setSucursalDelivery(null)
         setFueraDeZona(false)
+        setEnvioACoordinar(false)
         setPuntos(null)
         setPuntosTick((valor) => valor + 1)
         cerrar()
@@ -1293,7 +1304,13 @@ export function PiruCheckout({
                     <span>{formatoPesos(totales.envio)}</span>
                 </div>
             )}
-            {tipoPedido === 'delivery' && totales.envio === 0 && envioCobraCadeteria && (
+            {envioCoordinado && (
+                <div className="piru-checkout-resumen-fila">
+                    <span>Envío</span>
+                    <span>{ENVIO_A_COORDINAR_VALOR}</span>
+                </div>
+            )}
+            {tipoPedido === 'delivery' && totales.envio === 0 && envioCobraCadeteria && !envioCoordinado && (
                 <div className="piru-checkout-resumen-fila">
                     <span>Envío</span>
                     <span>{ENVIO_SE_PAGA_AL_CADETE}</span>
@@ -1493,6 +1510,17 @@ export function PiruCheckout({
                             <p className="piru-checkout-aviso" role="alert">
                                 <AlertTriangle size={16} aria-hidden /> Fuera del área de delivery. Probá Take Away.
                             </p>
+                        ) : envioCoordinado ? (
+                            <>
+                                <p className="piru-checkout-envio">
+                                    <Truck size={16} aria-hidden />
+                                    <span>{ENVIO_A_COORDINAR}</span>
+                                    <strong>{ENVIO_A_COORDINAR_VALOR}</strong>
+                                </p>
+                                <p className="piru-checkout-aviso info" role="status">
+                                    <MessageCircle size={16} aria-hidden /> {ENVIO_A_COORDINAR_AYUDA}
+                                </p>
+                            </>
                         ) : zonaDeliveryFee !== null ? (
                             <p className="piru-checkout-envio">
                                 <Truck size={16} aria-hidden />

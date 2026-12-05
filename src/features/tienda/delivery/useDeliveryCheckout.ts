@@ -205,6 +205,7 @@ export function useDeliveryCheckout({
                         cvuDinamico: result.data.cvuDinamico,
                         deliveryFee: result.data.deliveryFee,
                         zonaNombre: result.data.zonaNombre,
+                        envioACoordinar: result.data.envioACoordinar === true,
                         direccion: tipoPedido === 'delivery' ? data.direccion : null,
                         montoDescuento: (data.montoDescuento ?? 0) > 0 ? data.montoDescuento : undefined,
                         horarioProgramado: data.horarioProgramado || undefined,

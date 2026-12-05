@@ -1,4 +1,4 @@
-import { textoEnvioSinCargo } from './envio'
+import { ENVIO_A_COORDINAR, ENVIO_A_COORDINAR_VALOR, textoEnvioSinCargo } from './envio'
 import { orderItemDisplayName, parseAgregadosList, orderItemLineSubtotalSession } from './orderSummaryItem'
 
 /**
@@ -73,6 +73,8 @@ export function buildWhatsappOrderMessage(orderInfo: any, args: BuildArgs): stri
     const { restaurantName, restaurantDireccion, effectiveMetodo, transferenciaAlias, envioCobraCadeteria } = args
     const items: any[] = Array.isArray(orderInfo?.items) ? orderInfo.items : []
     const esDelivery = orderInfo?.tipoPedido === 'delivery'
+    // Fuera de las zonas de delivery: el envío no está en el total y se acuerda por WhatsApp.
+    const envioACoordinar = esDelivery && orderInfo?.envioACoordinar === true
 
     const subtotal = items.reduce((s, it) => s + orderItemLineSubtotalSession(it), 0)
     const deliveryFee = esDelivery ? parseFloat(String(orderInfo?.deliveryFee ?? 0)) || 0 : 0
@@ -122,9 +124,10 @@ export function buildWhatsappOrderMessage(orderInfo: any, args: BuildArgs): stri
 
     L.push(`*${EMOJI.resumen} Resumen*`)
     L.push(`Subtotal: ${money(subtotal)}`)
-    if (esDelivery) L.push(`Envío${orderInfo?.zonaNombre ? ` (${orderInfo.zonaNombre})` : ''}: ${deliveryFee === 0 ? textoEnvioSinCargo(envioCobraCadeteria) : money(deliveryFee)}`)
+    if (envioACoordinar) L.push(`Envío: ${ENVIO_A_COORDINAR_VALOR}`)
+    else if (esDelivery) L.push(`Envío${orderInfo?.zonaNombre ? ` (${orderInfo.zonaNombre})` : ''}: ${deliveryFee === 0 ? textoEnvioSinCargo(envioCobraCadeteria) : money(deliveryFee)}`)
     if (descuento > 0) L.push(`Descuento: -${money(descuento)}`)
-    L.push(`*Total: ${money(total)}*`)
+    L.push(`*Total: ${money(total)}*${envioACoordinar ? ' + envío' : ''}`)
     L.push('')
 
     L.push(`*${EMOJI.pago} Pago:* ${paymentLine(orderInfo, effectiveMetodo, transferenciaAlias)}`)
@@ -135,7 +138,8 @@ export function buildWhatsappOrderMessage(orderInfo: any, args: BuildArgs): stri
     L.push('')
 
     if (esDelivery) {
-        L.push(`*${EMOJI.delivery} Entrega:* Delivery`)
+        L.push(`*${EMOJI.delivery} Entrega:* Delivery${envioACoordinar ? ` · *${ENVIO_A_COORDINAR}*` : ''}`)
+        if (envioACoordinar) L.push('Mi dirección está fuera de las zonas de delivery: ¿me pasás el precio del envío?')
         if (orderInfo?.direccion) L.push(`${EMOJI.ubicacion} ${orderInfo.direccion}`)
     } else {
         L.push(`*${EMOJI.retiro} Retiro en el local*`)

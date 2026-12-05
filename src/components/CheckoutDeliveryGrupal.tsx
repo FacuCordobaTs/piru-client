@@ -10,7 +10,7 @@ import { AddressMapPreview } from '@/components/AddressMapPreview'
 import type { CheckoutDeliveryData, CheckoutEditSemaphore } from '@/features/tienda/checkout'
 import type { contextoParaPedidoMarketing } from '@/lib/tracking'
 import type { CheckoutDemo } from '@/lib/demo'
-import { ENVIO_SE_PAGA_AL_CADETE, textoEnvioSinCargo } from '@/lib/envio'
+import { ENVIO_A_COORDINAR, ENVIO_A_COORDINAR_AYUDA, ENVIO_A_COORDINAR_VALOR, ENVIO_SE_PAGA_AL_CADETE, textoEnvioSinCargo } from '@/lib/envio'
 
 type MetodoPublico = { id: string; label: string; automatico: boolean }
 type FranjaHorario = { id: number; nombre: string; horaInicio: string; horaFin: string }
@@ -218,6 +218,9 @@ interface CheckoutDeliveryGrupalProps {
    * su dirección guardada. No se consultan su historial ni sus puntos y no se guarda nada en este
    * navegador. */
   demo?: CheckoutDemo
+  /** Acepta «Coordinar el envío» (dirección fuera de zona pero en la ciudad). El pedido en grupo no:
+   * para la sala una dirección fuera de las zonas sigue fuera del área de delivery. */
+  permiteCoordinarEnvio?: boolean
 }
 
 export function CheckoutDeliveryGrupal({
@@ -249,6 +252,7 @@ export function CheckoutDeliveryGrupal({
   codigoPromocionalInicial,
   canjesPuntosEnRevision = false,
   demo,
+  permiteCoordinarEnvio = true,
 }: CheckoutDeliveryGrupalProps) {
   const esDemo = Boolean(demo)
   const [tipoPedido, setTipoPedido] = useState<'delivery' | 'takeaway'>(checkoutData?.tipoPedido || 'delivery')
@@ -310,6 +314,8 @@ export function CheckoutDeliveryGrupal({
   const [zonaNombre, setZonaNombre] = useState<string | null>(checkoutData?.zonaNombre ?? null)
   const [isCheckingZona, setIsCheckingZona] = useState(false)
   const [fueraDeZona, setFueraDeZona] = useState(false)
+  // Fuera de las zonas pero en la ciudad: el envío se acuerda por WhatsApp (check-zona lo dice).
+  const [envioACoordinar, setEnvioACoordinar] = useState(checkoutData?.zonaNombre === ENVIO_A_COORDINAR)
   const [codigoInput, setCodigoInput] = useState('')
   const [codigoDescuentoId, setCodigoDescuentoId] = useState<number | null>(checkoutData?.codigoDescuentoId ?? null)
   const [montoDescuentoGuardado, setMontoDescuento] = useState(checkoutData?.montoDescuento ?? 0)
@@ -568,6 +574,7 @@ export function CheckoutDeliveryGrupal({
         setZonaNombre(null)
       }
       setFueraDeZona(false)
+      setEnvioACoordinar(false)
       setSucursalDelivery(null)
       return
     }
@@ -578,13 +585,15 @@ export function CheckoutDeliveryGrupal({
         const url = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
         const res = await fetch(`${url}/public/restaurante/${restauranteId}/check-zona?lat=${lat}&lng=${lng}`)
         const data = await res.json()
-        if (data.code === 'FUERA_DE_ZONA') {
+        if (data.code === 'FUERA_DE_ZONA' || (data.envioACoordinar === true && !permiteCoordinarEnvio)) {
           setFueraDeZona(true)
+          setEnvioACoordinar(false)
           setZonaDeliveryFee(null)
           setZonaNombre(null)
           setSucursalDelivery(null)
         } else if (data.success) {
           setFueraDeZona(false)
+          setEnvioACoordinar(data.envioACoordinar === true)
           setZonaDeliveryFee(parseFloat(data.deliveryFee))
           setZonaNombre(data.zonaNombre || null)
           setSucursalDelivery(data.sucursalId ?? null)
@@ -598,7 +607,7 @@ export function CheckoutDeliveryGrupal({
       }
     }
     checkZona()
-  }, [lat, lng, restauranteId])
+  }, [lat, lng, restauranteId, permiteCoordinarEnvio])
 
   const handleAddressChange = useCallback((address: string, newLat: number | null, newLng: number | null) => {
     setDireccion(address)
@@ -1124,6 +1133,17 @@ export function CheckoutDeliveryGrupal({
                   <AlertTriangle className="w-4 h-4 text-destructive shrink-0" />
                   <span className="text-sm text-destructive font-medium">Fuera del área de delivery. Probá Take Away.</span>
                 </div>
+              ) : envioACoordinar ? (
+                <div className="px-4 py-3 bg-secondary/50 rounded-2xl space-y-1">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <Truck className="w-4 h-4 text-muted-foreground shrink-0" />
+                      <span className="text-sm font-medium text-foreground">{ENVIO_A_COORDINAR}</span>
+                    </div>
+                    <span className="text-sm font-bold">{ENVIO_A_COORDINAR_VALOR}</span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">{ENVIO_A_COORDINAR_AYUDA}</p>
+                </div>
               ) : zonaDeliveryFee !== null ? (
                 <div className="flex items-center justify-between px-4 py-3 bg-secondary/50 rounded-2xl">
                   <div className="flex items-center gap-2.5">
@@ -1592,6 +1612,8 @@ export function CheckoutDeliveryGrupal({
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="w-3 h-3 animate-spin" /> Verificando dirección...</p>
                 ) : fueraDeZona ? (
                   <p className="text-xs font-semibold text-destructive">Esta dirección está fuera de la zona de delivery.</p>
+                ) : envioACoordinar ? (
+                  <p className="text-xs text-muted-foreground">{ENVIO_A_COORDINAR}: {ENVIO_A_COORDINAR_VALOR.toLowerCase()} por WhatsApp</p>
                 ) : zonaDeliveryFee !== null ? (
                   <p className="text-xs text-muted-foreground">Envío ${deliveryFee.toFixed(0)}{zonaNombre ? ` · ${zonaNombre}` : ''}</p>
                 ) : null)}
@@ -1767,7 +1789,13 @@ export function CheckoutDeliveryGrupal({
           <span className="font-semibold tabular-nums">{pesos(feeBase)}</span>
         </div>
       )}
-      {tipoPedido === 'delivery' && feeBase === 0 && envioCobraCadeteria && (
+      {tipoPedido === 'delivery' && envioACoordinar && (
+        <div className="flex justify-between text-sm">
+          <span className="text-muted-foreground">Delivery</span>
+          <span className="font-semibold">{ENVIO_A_COORDINAR_VALOR}</span>
+        </div>
+      )}
+      {tipoPedido === 'delivery' && feeBase === 0 && envioCobraCadeteria && !envioACoordinar && (
         <div className="flex justify-between text-sm">
           <span className="text-muted-foreground">Delivery</span>
           <span className="font-semibold">{ENVIO_SE_PAGA_AL_CADETE}</span>

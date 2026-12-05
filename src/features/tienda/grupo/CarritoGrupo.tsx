@@ -68,6 +68,7 @@ export function CarritoGrupo({ modelo }: { modelo: MenuGrupoModel }) {
             {mostrarCheckoutEnCarrito && esSala ? (
                 <CheckoutDeliveryGrupal
                     modo={expandido ? 'completo' : 'pasos'}
+                    permiteCoordinarEnvio={false}
                     onVolverCarrito={() => {
                         setMostrarCheckoutEnCarrito(false)
                         setExpandido(true)

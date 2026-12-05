@@ -21,11 +21,16 @@ export function orderItemDisplayName(item: {
     nombreProducto?: string
     varianteNombre?: string | null
     varianteSecundariaNombre?: string | null
+    /** Snapshot de los grupos extra (3, 4…), en orden de grupo. */
+    variantesExtra?: { grupo?: number; nombre?: string | null }[] | null
 }): string {
     const n = item.nombre?.trim()
     if (n) return n
     const base = item.nombreProducto?.trim() || 'Producto'
-    const v = [item.varianteNombre, item.varianteSecundariaNombre].map(value => value?.trim()).filter(Boolean).join(' · ')
+    const extra = Array.isArray(item.variantesExtra)
+        ? [...item.variantesExtra].sort((a, b) => (a.grupo ?? 0) - (b.grupo ?? 0)).map(v => v?.nombre)
+        : []
+    const v = [item.varianteNombre, item.varianteSecundariaNombre, ...extra].map(value => value?.trim()).filter(Boolean).join(' · ')
     return v ? `${base} - ${v}` : base
 }
 

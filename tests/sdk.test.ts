@@ -146,6 +146,96 @@ describe('carrito del SDK', () => {
     })
 })
 
+describe('grupos de variantes extra', () => {
+    const conCombo = (): RespuestaTienda => {
+        const r = respuesta()
+        r.productos.push({
+            id: 6,
+            nombre: 'Combo',
+            precio: '0',
+            descuento: 10,
+            categoria: 'Combos',
+            variantes: [{ id: 61, nombre: 'Para 4', precio: '20000' }],
+            variantesSecundarias: [{ id: 62, nombre: 'La jackpot', precio: '1000' }],
+            tituloVariantesSecundarias: 'Burger',
+            gruposVariantesExtra: [
+                { grupo: 4, titulo: 'Bebida', opciones: [{ id: 71, nombre: 'Bank', precio: '0' }, { id: 72, nombre: 'Greco', precio: 500 }] },
+                { grupo: 3, titulo: 'Papas', opciones: [{ id: 81, nombre: 'Danny', precio: '1500.00' }, { id: 82, nombre: 'Clásicas', precio: '0' }] },
+                { grupo: 5, titulo: 'Vacío', opciones: [] },
+            ],
+            agregados: [{ id: 5, nombre: 'Cheddar', precio: '700', grupo: 1 }],
+        })
+        return r
+    }
+    const d = normalizarTienda(conCombo())
+    const combo = d.productos.find((p) => p.id === 6)!
+    const base = { productoId: 6, varianteId: 61, varianteSecundariaId: 62 }
+
+    test('normaliza los grupos en orden y descarta los vacíos', () => {
+        expect(combo.gruposVariantesExtra.map((g) => [g.grupo, g.titulo, g.opciones.map((o) => o.precio)])).toEqual([
+            [3, 'Papas', [1500, 0]],
+            [4, 'Bebida', [0, 500]],
+        ])
+        expect(combo.requiereOpciones).toBe(true)
+        // Un producto sin grupos extra sigue igual.
+        expect(d.productos.find((p) => p.id === 2)!.gruposVariantesExtra).toEqual([])
+    })
+
+    test('exige una opción por grupo y rechaza ids ajenos o dos del mismo grupo', () => {
+        expect(validarItem(combo, base)).toEqual({ ok: false, reason: 'requires-options' })
+        expect(validarItem(combo, { ...base, variantesExtraIds: [81] })).toEqual({ ok: false, reason: 'requires-options' })
+        expect(validarItem(combo, { ...base, variantesExtraIds: [81, 82, 71] })).toEqual({ ok: false, reason: 'unavailable' })
+        expect(validarItem(combo, { ...base, variantesExtraIds: [81, 71, 999] })).toEqual({ ok: false, reason: 'unavailable' })
+        const v = validarItem(combo, { ...base, variantesExtraIds: [72, 81] })
+        expect(v.ok && v.linea.variantesExtraIds).toEqual([81, 72])
+    })
+
+    test('el precio suma los extra a la base (con descuento) y la línea los lista en orden', () => {
+        const v = validarItem(combo, { ...base, variantesExtraIds: [72, 81], agregados: [5] })
+        if (!v.ok) throw new Error()
+        const [linea] = lineasCarrito([{ ...v.linea, key: claveLinea(v.linea), cantidad: 2 }], d.productos)
+        // (20000 + 1000 + 1500 + 500) × 0,9 + 700 = 21400
+        expect(linea).toMatchObject({ precioUnitario: 21400, subtotal: 42800, opciones: ['Para 4', 'La jackpot', 'Danny', 'Greco', '+ Cheddar'] })
+    })
+
+    test('otra elección extra es otra línea; el orden de los ids no importa', () => {
+        expect(claveLinea({ ...base, variantesExtraIds: [81, 72] })).toBe(claveLinea({ ...base, variantesExtraIds: [72, 81] }))
+        expect(claveLinea({ ...base, variantesExtraIds: [81, 72] })).not.toBe(claveLinea({ ...base, variantesExtraIds: [81, 71] }))
+        // Sin grupos extra la clave no cambia.
+        expect(claveLinea({ productoId: 2, varianteId: 21 })).toBe('2|21||||')
+    })
+
+    test('se guarda, viaja al checkout y al carrito compartido', () => {
+        const [guardada] = leerLineasGuardadas([{ ...base, variantesExtraIds: [81, 72], cantidad: 1 }])
+        expect(guardada.variantesExtraIds).toEqual([81, 72])
+        expect(sinClave(guardada).variantesExtraIds).toEqual([81, 72])
+        const [item] = itemsParaPedido([guardada], d.productos)
+        expect(item.variantesExtraIds).toEqual([81, 72])
+
+        const productos = conCombo().productos as unknown as ProductoTienda[]
+        const { items, descartados } = hidratarCarrito(
+            [
+                { ...base, cantidad: 1, variantesExtraIds: [72, 81] },
+                { ...base, cantidad: 1, variantesExtraIds: [81] },
+            ],
+            productos
+        )
+        expect(descartados).toBe(1)
+        expect(items[0]).toMatchObject({ nombre: 'Combo - Para 4 · La jackpot · Danny · Greco', precio: '20700.00' })
+        expect(items[0].variantesExtra?.map((v) => v.id)).toEqual([81, 72])
+    })
+
+    test('la sala manda y lee los grupos extra', () => {
+        const v = validarItem(combo, { ...base, variantesExtraIds: [81, 72] })
+        if (!v.ok) throw new Error()
+        const payload = payloadAgregar(combo, v.linea, 1, { nombre: 'Facu', telefono: '' })
+        expect(payload).toMatchObject({ precioUnitario: '20700.00', variantesExtraIds: [81, 72] })
+        const [leido] = leerItemsGrupo([{ id: 1, productoId: 6, cantidad: 1, precioUnitario: '20700', varianteId: 61, varianteSecundariaId: 62, variantesExtra: payload.variantesExtra }])
+        expect(leido.variantesExtra.map((x) => x.nombre)).toEqual(['Danny', 'Greco'])
+        expect(mismaEleccion(leido, v.linea)).toBe(true)
+    })
+})
+
 describe('canje de productos con puntos', () => {
     // La Doble se canjea: Simple con el costo del producto (900), Doble con costo propio (1200).
     const conPuntos = (): RespuestaTienda => {
@@ -290,6 +380,7 @@ describe('pedido en grupo de Páginas', () => {
         varianteNombre: 'Doble',
         varianteSecundariaId: null,
         varianteSecundariaNombre: null,
+        variantesExtra: [],
         ...extra,
     })
 

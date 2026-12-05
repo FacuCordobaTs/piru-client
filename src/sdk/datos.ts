@@ -16,6 +16,7 @@ import type {
     Contenido,
     Escenario,
     Franja,
+    GrupoVariantesExtra,
     Horarios,
     ItemCarrito,
     LineaCarrito,
@@ -55,6 +56,7 @@ export type ProductoBase = {
     soloCanjePuntos: boolean
     variantes: Opcion[]
     variantesSecundarias: Opcion[]
+    gruposVariantesExtra: GrupoVariantesExtra[]
     agregados: Opcion[]
     agregadosPrimarios: Opcion[]
     agregadosSecundarios: Opcion[]
@@ -149,6 +151,16 @@ const opciones = (lista: unknown): Opcion[] =>
               .map((o) => ({ id: o.id as number, nombre: texto(o.nombre)!, precio: numero(o.precio) ?? 0 }))
         : []
 
+/** Grupos de variantes 3, 4…: sin opciones se descartan; ordenados por grupo. */
+const gruposExtra = (lista: unknown): GrupoVariantesExtra[] =>
+    Array.isArray(lista)
+        ? lista
+              .map((g) => (g && typeof g === 'object' ? (g as Record<string, unknown>) : {}))
+              .map((g) => ({ grupo: Number(g.grupo), titulo: texto(g.titulo) ?? 'Elegí otra opción', opciones: opciones(g.opciones) }))
+              .filter((g) => Number.isSafeInteger(g.grupo) && g.grupo >= 3 && g.opciones.length > 0)
+              .sort((a, b) => a.grupo - b.grupo)
+        : []
+
 export function normalizarProducto(p: Record<string, unknown>): ProductoBase {
     const agregados = Array.isArray(p.agregados) ? (p.agregados as Record<string, unknown>[]) : []
     const primarios = Array.isArray(p.agregadosPrimarios)
@@ -164,6 +176,7 @@ export function normalizarProducto(p: Record<string, unknown>): ProductoBase {
         puntosNecesarios: numero(crudas.find((v) => v.id === o.id)?.puntosNecesarios),
     }))
     const variantesSecundarias = opciones(p.variantesSecundarias)
+    const gruposVariantesExtra = gruposExtra(p.gruposVariantesExtra)
     const ingredientes = Array.isArray(p.ingredientes)
         ? (p.ingredientes as Record<string, unknown>[])
               .filter((i) => id(i.id) && texto(i.nombre))
@@ -191,6 +204,7 @@ export function normalizarProducto(p: Record<string, unknown>): ProductoBase {
         soloCanjePuntos: p.soloCanjePuntos === true,
         variantes,
         variantesSecundarias,
+        gruposVariantesExtra,
         agregados: [...primarios, ...secundarios],
         agregadosPrimarios: primarios,
         agregadosSecundarios: secundarios,
@@ -199,9 +213,9 @@ export function normalizarProducto(p: Record<string, unknown>): ProductoBase {
         tituloNota,
         puntosNecesarios: numero(p.puntosNecesarios),
         puntosGanados: numero(p.puntosGanados),
-        requiereOpciones: variantes.length > 0 || variantesSecundarias.length > 0,
+        requiereOpciones: variantes.length > 0 || variantesSecundarias.length > 0 || gruposVariantesExtra.length > 0,
         tieneOpciones:
-            variantes.length + variantesSecundarias.length + primarios.length + secundarios.length + ingredientes.length > 0 ||
+            variantes.length + variantesSecundarias.length + gruposVariantesExtra.length + primarios.length + secundarios.length + ingredientes.length > 0 ||
             permiteNota,
         opciones: {
             variantes,
@@ -451,6 +465,8 @@ export type LineaGuardada = Required<Pick<ItemCarrito, 'productoId'>> & {
     cantidad: number
     varianteId?: number
     varianteSecundariaId?: number
+    /** Una por grupo extra, en orden de grupo. Ausente si el producto no tiene grupos extra. */
+    variantesExtraIds?: number[]
     agregados: number[]
     ingredientesExcluidos: number[]
     nota?: string
@@ -463,7 +479,10 @@ export function claveLinea(item: ItemCarrito): string {
     const agregados = [...new Set(item.agregados ?? [])].sort((a, b) => a - b).join(',')
     const sin = [...new Set(item.ingredientesExcluidos ?? [])].sort((a, b) => a - b).join(',')
     const nota = (item.nota ?? '').trim()
-    const partes = [item.productoId, item.varianteId ?? '', item.varianteSecundariaId ?? '', agregados, sin, nota]
+    const partes: (string | number)[] = [item.productoId, item.varianteId ?? '', item.varianteSecundariaId ?? '', agregados, sin, nota]
+    // Sólo con grupos extra: las claves de las líneas sin ellos quedan como siempre.
+    const extra = [...new Set(item.variantesExtraIds ?? [])].sort((a, b) => a - b)
+    if (extra.length > 0) partes.push(`e${extra.join(',')}`)
     return (item.canje ? [...partes, 'canje'] : partes).join('|')
 }
 
@@ -497,6 +516,8 @@ export function validarItem(producto: ProductoBase | undefined, item: ItemCarrit
         return { ok: false, reason: 'requires-options' }
     if (!existe(producto.variantes, item.varianteId) || !existe(producto.variantesSecundarias, item.varianteSecundariaId))
         return { ok: false, reason: 'unavailable' }
+    const extra = resolverExtra(producto, item.variantesExtraIds)
+    if (!extra.ok) return extra
     const agregados = [...new Set(item.agregados ?? [])]
     const sin = [...new Set(item.ingredientesExcluidos ?? [])]
     if (!agregados.every((a) => producto.agregados.some((o) => o.id === a))) return { ok: false, reason: 'unavailable' }
@@ -509,6 +530,7 @@ export function validarItem(producto: ProductoBase | undefined, item: ItemCarrit
             productoId: producto.id,
             ...(item.varianteId !== undefined ? { varianteId: item.varianteId } : {}),
             ...(item.varianteSecundariaId !== undefined ? { varianteSecundariaId: item.varianteSecundariaId } : {}),
+            ...(extra.ids.length > 0 ? { variantesExtraIds: extra.ids } : {}),
             agregados,
             ingredientesExcluidos: sin,
             ...(nota ? { nota } : {}),
@@ -517,12 +539,44 @@ export function validarItem(producto: ProductoBase | undefined, item: ItemCarrit
     }
 }
 
+/**
+ * Una opción por grupo extra, devuelta en orden de grupo. Falta un grupo → `requires-options`;
+ * un id que no es del producto o dos del mismo grupo → `unavailable`.
+ */
+function resolverExtra(
+    producto: ProductoBase,
+    ids: readonly number[] | undefined
+): { ok: true; ids: number[] } | { ok: false; reason: 'requires-options' | 'unavailable' } {
+    const elegidos = [...new Set(ids ?? [])]
+    const grupos = producto.gruposVariantesExtra ?? []
+    const resultado: number[] = []
+    let falta = false
+    for (const grupo of grupos) {
+        const enGrupo = grupo.opciones.filter((o) => elegidos.includes(o.id))
+        if (enGrupo.length > 1) return { ok: false, reason: 'unavailable' }
+        if (enGrupo.length === 0) falta = true
+        else resultado.push(enGrupo[0].id)
+    }
+    if (resultado.length !== elegidos.length) return { ok: false, reason: 'unavailable' }
+    if (falta) return { ok: false, reason: 'requires-options' }
+    return { ok: true, ids: resultado }
+}
+
+/** Opciones elegidas de los grupos extra, en orden de grupo. */
+export function opcionesExtra(producto: ProductoBase, ids: readonly number[] | undefined): Opcion[] {
+    if (!ids?.length) return []
+    return (producto.gruposVariantesExtra ?? []).flatMap((g) => g.opciones.filter((o) => ids.includes(o.id)).slice(0, 1))
+}
+
 /** Precio unitario con las mismas reglas que `agregarAlPedido` de la tienda estándar. */
 export function precioUnitario(producto: ProductoBase, linea: Omit<LineaGuardada, 'key' | 'cantidad'>): number {
     if (linea.canje) return 0
     const variante = producto.variantes.find((v) => v.id === linea.varianteId)
     const secundaria = producto.variantesSecundarias.find((v) => v.id === linea.varianteSecundariaId)
-    const base = (variante ? variante.precio : producto.precio) + (secundaria ? secundaria.precio : 0)
+    const base =
+        (variante ? variante.precio : producto.precio) +
+        (secundaria ? secundaria.precio : 0) +
+        opcionesExtra(producto, linea.variantesExtraIds).reduce((suma, o) => suma + o.precio, 0)
     const conDescuento = producto.descuento > 0 ? base * (1 - producto.descuento / 100) : base
     const extras = linea.agregados.reduce((suma, a) => suma + (producto.agregados.find((o) => o.id === a)?.precio ?? 0), 0)
     return Math.round((conDescuento + extras) * 100) / 100
@@ -534,6 +588,7 @@ export function describirLinea(producto: ProductoBase, linea: Omit<LineaGuardada
     const secundaria = producto.variantesSecundarias.find((v) => v.id === linea.varianteSecundariaId)
     if (variante) partes.push(variante.nombre)
     if (secundaria) partes.push(secundaria.nombre)
+    for (const o of opcionesExtra(producto, linea.variantesExtraIds)) partes.push(o.nombre)
     for (const a of linea.agregados) {
         const agregado = producto.agregados.find((o) => o.id === a)
         if (agregado) partes.push(`+ ${agregado.nombre}`)
@@ -594,6 +649,7 @@ export function leerLineasGuardadas(bruto: unknown): LineaGuardada[] {
             productoId,
             ...(id(l.varianteId) ? { varianteId: l.varianteId as number } : {}),
             ...(id(l.varianteSecundariaId) ? { varianteSecundariaId: l.varianteSecundariaId as number } : {}),
+            ...(lista(l.variantesExtraIds).length ? { variantesExtraIds: lista(l.variantesExtraIds) } : {}),
             agregados: lista(l.agregados),
             ingredientesExcluidos: lista(l.ingredientesExcluidos),
             ...(typeof l.nota === 'string' && l.nota.trim() ? { nota: l.nota.trim().slice(0, 300) } : {}),
@@ -686,6 +742,16 @@ export { formatoPesos }
 
 /** Una línea como viaja al servidor: sin la clave interna. */
 export function sinClave(linea: LineaGuardada): Omit<LineaGuardada, 'key'> {
-    const { productoId, cantidad, varianteId, varianteSecundariaId, agregados, ingredientesExcluidos, nota, canje } = linea
-    return { productoId, cantidad, varianteId, varianteSecundariaId, agregados, ingredientesExcluidos, nota, ...(canje ? { canje } : {}) }
+    const { productoId, cantidad, varianteId, varianteSecundariaId, variantesExtraIds, agregados, ingredientesExcluidos, nota, canje } = linea
+    return {
+        productoId,
+        cantidad,
+        varianteId,
+        varianteSecundariaId,
+        ...(variantesExtraIds?.length ? { variantesExtraIds } : {}),
+        agregados,
+        ingredientesExcluidos,
+        nota,
+        ...(canje ? { canje } : {}),
+    }
 }

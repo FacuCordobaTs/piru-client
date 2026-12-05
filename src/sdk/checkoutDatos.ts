@@ -12,6 +12,8 @@ export type ItemPedido = {
     cantidad: number
     varianteId?: number
     varianteSecundariaId?: number
+    /** Una opción por grupo extra (3, 4…). */
+    variantesExtraIds?: number[]
     agregados: AgregadoPedido[]
     ingredientesExcluidos: number[]
     nota?: string
@@ -35,6 +37,7 @@ export function itemsParaPedido(lineas: LineaGuardada[], productos: ProductoBase
             cantidad: Math.max(1, Math.min(99, Math.floor(linea.cantidad))),
             ...(linea.varianteId !== undefined ? { varianteId: linea.varianteId } : {}),
             ...(linea.varianteSecundariaId !== undefined ? { varianteSecundariaId: linea.varianteSecundariaId } : {}),
+            ...(linea.variantesExtraIds?.length ? { variantesExtraIds: [...linea.variantesExtraIds] } : {}),
             agregados,
             ingredientesExcluidos: linea.ingredientesExcluidos,
             ...(linea.nota ? { nota: linea.nota } : {}),

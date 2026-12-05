@@ -136,6 +136,14 @@ export interface Ingrediente {
     nombre: string
 }
 
+/** Grupo de variantes del 3º en adelante: se elige una opción obligatoria y su precio se suma al base. */
+export interface GrupoVariantesExtra {
+    /** Número de grupo (3, 4…). */
+    grupo: number
+    titulo: string
+    opciones: Opcion[]
+}
+
 export interface OpcionesProducto {
     variantes: Opcion[]
     tituloVariantes: string
@@ -181,6 +189,11 @@ export interface Producto {
     soloCanjePuntos: boolean
     variantes: Opcion[]
     variantesSecundarias: Opcion[]
+    /**
+     * Más grupos de variantes (3º en adelante), en orden. Cada uno se comporta como
+     * `variantesSecundarias`: una opción obligatoria por grupo, precio adicional. `[]` si no hay.
+     */
+    gruposVariantesExtra: GrupoVariantesExtra[]
     agregados: Opcion[]
     agregadosPrimarios: Opcion[]
     agregadosSecundarios: Opcion[]
@@ -257,6 +270,8 @@ export interface ItemCarrito {
     cantidad?: number
     varianteId?: number
     varianteSecundariaId?: number
+    /** Una opción por cada grupo de `producto.gruposVariantesExtra`, en cualquier orden. */
+    variantesExtraIds?: number[]
     agregados?: number[]
     ingredientesExcluidos?: number[]
     nota?: string

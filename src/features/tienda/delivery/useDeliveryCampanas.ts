@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { toast } from 'sonner'
 import type { ItemCarritoTienda } from '../datos'
 import { avisoDescuento, parseCarritoPrearmado } from './modelo'
+import { precioVariantesExtra, resolverVariantesExtra } from '../producto'
 import type { useDeliveryNavegacion } from './useDeliveryNavegacion'
 import type { DeliveryState } from './useDeliveryState'
 
@@ -93,16 +94,20 @@ export function useDeliveryCampanas({
                     : producto.variantesSecundarias?.find((item) => item.id === par.varianteSecundariaId)
             // Una campaña v2 siempre guarda las variantes requeridas. Si el menú
             // cambió, omitimos sólo ese item antes que crear una orden inválida.
+            const variantesExtra = resolverVariantesExtra(producto, par.variantesExtraIds)
             if (
                 rep.startsWith('v2:') &&
                 ((producto.variantes?.length && !variante) ||
-                    (producto.variantesSecundarias?.length && !varianteSecundaria))
+                    (producto.variantesSecundarias?.length && !varianteSecundaria) ||
+                    !variantesExtra)
             )
                 continue
             const agregados = (producto.agregados ?? []).filter((item) => par.agregadoIds.includes(item.id))
             const basePrecio = variante ? parseFloat(variante.precio) : Number(producto.precio)
             const baseConSecundaria =
-                basePrecio + (varianteSecundaria ? parseFloat(varianteSecundaria.precio) : 0)
+                basePrecio +
+                (varianteSecundaria ? parseFloat(varianteSecundaria.precio) : 0) +
+                precioVariantesExtra(variantesExtra)
             const precioConDescuento =
                 producto.descuento && producto.descuento > 0
                     ? baseConSecundaria * (1 - producto.descuento / 100)
@@ -110,7 +115,13 @@ export function useDeliveryCampanas({
             const precioFinal =
                 precioConDescuento +
                 agregados.reduce((total: number, agregado) => total + Number(agregado.precio || 0), 0)
-            const variantesNombre = [variante?.nombre, varianteSecundaria?.nombre].filter(Boolean).join(' · ')
+            const variantesNombre = [
+                variante?.nombre,
+                varianteSecundaria?.nombre,
+                ...(variantesExtra ?? []).map((v) => v.nombre),
+            ]
+                .filter(Boolean)
+                .join(' · ')
             nuevos.push({
                 id: Math.random().toString(36).substr(2, 9),
                 productoId: producto.id,
@@ -125,6 +136,7 @@ export function useDeliveryCampanas({
                 varianteNombre: variante?.nombre,
                 varianteSecundariaId: varianteSecundaria?.id,
                 varianteSecundariaNombre: varianteSecundaria?.nombre,
+                ...(variantesExtra?.length ? { variantesExtra } : {}),
                 ingredientesExcluidos: [],
                 ingredientesExcluidosNombres: [],
                 agregados,

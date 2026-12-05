@@ -5,7 +5,7 @@ import {
 } from '@/lib/tracking'
 import { useEffect } from 'react'
 import { productosDeSecciones, seccionesDeProductos } from '../catalogo'
-import type { Agregado, Product, Variante } from '../producto'
+import { precioVariantesExtra, type Agregado, type Product, type Variante, type VarianteExtraElegida } from '../producto'
 
 import type { GrupoState } from './useGrupoState'
 
@@ -83,7 +83,8 @@ export function useGrupoProductos({
         agregados?: Agregado[],
         varianteSeleccionada?: Variante,
         varianteSecundariaSeleccionada?: Variante,
-        nota?: string
+        nota?: string,
+        variantesExtra?: VarianteExtraElegida[]
     ) => {
         if (!clienteNombre) return
         let precioBase = varianteSeleccionada
@@ -92,6 +93,7 @@ export function useGrupoProductos({
         precioBase += varianteSecundariaSeleccionada
             ? parseFloat(String(varianteSecundariaSeleccionada.precio))
             : 0
+        precioBase += precioVariantesExtra(variantesExtra)
         if (producto.descuento && producto.descuento > 0) {
             precioBase = precioBase * (1 - producto.descuento / 100)
         }
@@ -116,6 +118,9 @@ export function useGrupoProductos({
                 varianteNombre: varianteSeleccionada?.nombre,
                 varianteSecundariaId: varianteSecundariaSeleccionada?.id,
                 varianteSecundariaNombre: varianteSecundariaSeleccionada?.nombre,
+                ...(variantesExtra?.length
+                    ? { variantesExtraIds: variantesExtra.map((v) => v.id), variantesExtra }
+                    : {}),
                 nota: nota?.trim() || undefined,
             },
         })

@@ -8,10 +8,13 @@
  * y el backend crea el pedido unificado cuando todos confirman.
  */
 import { formatoPesos } from '@/lib/tienda'
-import { describirLinea, precioUnitario, type LineaGuardada, type ProductoBase } from './datos'
+import { describirLinea, opcionesExtra, precioUnitario, type LineaGuardada, type ProductoBase } from './datos'
 import type { LineaCarrito } from './tipos'
 
 export type AgregadoGrupo = { id: number; nombre: string; precio: string }
+
+/** Opción elegida de un grupo de variantes extra (3, 4…), como la guarda la sala. */
+export type VarianteExtraGrupo = { grupo: number; id: number; nombre: string; precio: string }
 
 /** Un ítem de la sala tal como lo guarda el servidor. */
 export type ItemGrupo = {
@@ -32,6 +35,8 @@ export type ItemGrupo = {
     varianteNombre: string | null
     varianteSecundariaId: number | null
     varianteSecundariaNombre: string | null
+    /** Grupos extra en orden de grupo; [] si no hay. */
+    variantesExtra: VarianteExtraGrupo[]
 }
 
 export type PersonaGrupo = { id: string; nombre: string }
@@ -106,6 +111,18 @@ function agregados(bruto: unknown): AgregadoGrupo[] {
     })
 }
 
+/** `variantesExtra: [{ grupo, id, nombre, precio }]`; si sólo vienen `variantesExtraIds`, quedan sin nombre. */
+function variantesExtra(snapshot: unknown, ids: unknown): VarianteExtraGrupo[] {
+    const lista = Array.isArray(snapshot)
+        ? snapshot.flatMap((v, i) => {
+              const r = (v ?? {}) as Record<string, unknown>
+              const id = entero(r.id)
+              return id ? [{ grupo: entero(r.grupo) ?? 3 + i, id, nombre: texto(r.nombre) ?? '', precio: decimal(r.precio).toFixed(2) }] : []
+          })
+        : numeros(ids).map((id, i) => ({ grupo: 3 + i, id, nombre: '', precio: '0.00' }))
+    return lista.sort((a, b) => a.grupo - b.grupo)
+}
+
 const numeros = (bruto: unknown): number[] => (Array.isArray(bruto) ? bruto.map(entero).filter((n): n is number => n !== null) : [])
 const textos = (bruto: unknown): string[] => (Array.isArray(bruto) ? bruto.map(texto).filter((s): s is string => s !== null) : [])
 
@@ -136,6 +153,7 @@ export function leerItemsGrupo(bruto: unknown): ItemGrupo[] {
                 varianteNombre: texto(r.varianteNombre),
                 varianteSecundariaId: entero(r.varianteSecundariaId),
                 varianteSecundariaNombre: texto(r.varianteSecundariaNombre),
+                variantesExtra: variantesExtra(r.variantesExtra, r.variantesExtraIds),
             },
         ]
     })
@@ -223,6 +241,7 @@ export function mismaEleccion(item: ItemGrupo, linea: Omit<LineaGuardada, 'key' 
         item.productoId === linea.productoId &&
         (item.varianteId ?? undefined) === linea.varianteId &&
         (item.varianteSecundariaId ?? undefined) === linea.varianteSecundariaId &&
+        ordenados((item.variantesExtra ?? []).map((v) => v.id)) === ordenados(linea.variantesExtraIds ?? []) &&
         ordenados(item.agregados.map((a) => a.id)) === ordenados(linea.agregados) &&
         ordenados(item.ingredientesExcluidos) === ordenados(linea.ingredientesExcluidos) &&
         (item.nota ?? '').trim() === (linea.nota ?? '').trim()
@@ -238,6 +257,8 @@ export function payloadAgregar(
 ) {
     const variante = producto.variantes.find((v) => v.id === linea.varianteId)
     const secundaria = producto.variantesSecundarias.find((v) => v.id === linea.varianteSecundariaId)
+    const extra = opcionesExtra(producto, linea.variantesExtraIds)
+    const grupoDe = (id: number) => producto.gruposVariantesExtra.find((g) => g.opciones.some((o) => o.id === id))?.grupo ?? 0
     return {
         productoId: producto.id,
         clienteNombre: yo.nombre,
@@ -254,6 +275,12 @@ export function payloadAgregar(
         varianteNombre: variante?.nombre,
         varianteSecundariaId: secundaria?.id,
         varianteSecundariaNombre: secundaria?.nombre,
+        ...(extra.length > 0
+            ? {
+                  variantesExtraIds: extra.map((o) => o.id),
+                  variantesExtra: extra.map((o) => ({ grupo: grupoDe(o.id), id: o.id, nombre: o.nombre, precio: o.precio.toFixed(2) })),
+              }
+            : {}),
         nota: linea.nota?.trim() || undefined,
     }
 }
@@ -273,6 +300,9 @@ export function payloadDesdeItem(item: ItemGrupo, yo: Participante) {
         varianteNombre: item.varianteNombre ?? undefined,
         varianteSecundariaId: item.varianteSecundariaId ?? undefined,
         varianteSecundariaNombre: item.varianteSecundariaNombre ?? undefined,
+        ...(item.variantesExtra?.length
+            ? { variantesExtraIds: item.variantesExtra.map((v) => v.id), variantesExtra: item.variantesExtra }
+            : {}),
         nota: item.nota ?? undefined,
     }
 }
@@ -282,6 +312,7 @@ export function opcionesDeItem(item: ItemGrupo): string[] {
     return [
         ...(item.varianteNombre ? [item.varianteNombre] : []),
         ...(item.varianteSecundariaNombre ? [item.varianteSecundariaNombre] : []),
+        ...(item.variantesExtra ?? []).flatMap((v) => (v.nombre ? [v.nombre] : [])),
         ...item.agregados.map((a) => `+ ${a.nombre}`),
         ...item.ingredientesExcluidosNombres.map((n) => `Sin ${n}`),
         ...(item.nota ? [`“${item.nota}”`] : []),
@@ -290,7 +321,9 @@ export function opcionesDeItem(item: ItemGrupo): string[] {
 
 /** El nombre del producto sin las variantes que el servidor le pega (`Burger - Doble`). */
 function nombreBase(item: ItemGrupo): string {
-    const variantes = [item.varianteNombre, item.varianteSecundariaNombre].filter(Boolean).join(' · ')
+    const variantes = [item.varianteNombre, item.varianteSecundariaNombre, ...(item.variantesExtra ?? []).map((v) => v.nombre)]
+        .filter(Boolean)
+        .join(' · ')
     return variantes && item.nombreProducto.endsWith(` - ${variantes}`)
         ? item.nombreProducto.slice(0, -(variantes.length + 3))
         : item.nombreProducto
@@ -312,6 +345,7 @@ export function lineasDeGrupo(items: ItemGrupo[], productos: ProductoBase[] | nu
             productoId: item.productoId,
             ...(item.varianteId ? { varianteId: item.varianteId } : {}),
             ...(item.varianteSecundariaId ? { varianteSecundariaId: item.varianteSecundariaId } : {}),
+            ...(item.variantesExtra?.length ? { variantesExtraIds: item.variantesExtra.map((v) => v.id) } : {}),
             agregados: item.agregados.map((a) => a.id),
             ingredientesExcluidos: item.ingredientesExcluidos,
             ...(item.nota ? { nota: item.nota } : {}),

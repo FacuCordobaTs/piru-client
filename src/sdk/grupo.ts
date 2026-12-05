@@ -586,6 +586,7 @@ function devolverAlCarrito(tienda: Tienda, items: ItemGrupo[]): LineaGuardada[] 
             productoId: item.productoId,
             ...(item.varianteId ? { varianteId: item.varianteId } : {}),
             ...(item.varianteSecundariaId ? { varianteSecundariaId: item.varianteSecundariaId } : {}),
+            ...(item.variantesExtra?.length ? { variantesExtraIds: item.variantesExtra.map((v) => v.id) } : {}),
             agregados: item.agregados.map((a) => a.id),
             ingredientesExcluidos: item.ingredientesExcluidos,
             ...(item.nota ? { nota: item.nota } : {}),

@@ -112,6 +112,7 @@ export function useDeliveryCheckout({
                         productoId: i.productoId,
                         varianteId: i.varianteId,
                         varianteSecundariaId: i.varianteSecundariaId,
+                        ...(i.variantesExtra?.length ? { variantesExtraIds: i.variantesExtra.map((v) => v.id) } : {}),
                         cantidad: i.cantidad,
                         ingredientesExcluidos: i.ingredientesExcluidos,
                         agregados: i.agregados || [],

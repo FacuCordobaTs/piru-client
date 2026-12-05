@@ -1,6 +1,6 @@
 import { etiquetaVarianteMedallon } from '@/components/CheckoutDeliveryGrupal'
 import type { ProductoTienda } from '../datos'
-import type { Agregado, Variante } from '../producto'
+import { precioVariantesExtra, type Agregado, type Variante, type VarianteExtraElegida } from '../producto'
 import { puntosCanje } from '../puntosCanje'
 
 import {
@@ -103,7 +103,8 @@ export function useDeliveryProductos({
         agregados?: Agregado[],
         varianteSeleccionada?: Variante,
         varianteSecundariaSeleccionada?: Variante,
-        nota?: string
+        nota?: string,
+        variantesExtra?: VarianteExtraElegida[]
     ) => {
         let ingExNombres: string[] = []
         if (ingredientesExcluidos && ingredientesExcluidos.length > 0) {
@@ -143,6 +144,7 @@ export function useDeliveryProductos({
             ? parseFloat(varianteSeleccionada.precio)
             : Number(producto.precio)
         basePrecio += varianteSecundariaSeleccionada ? parseFloat(varianteSecundariaSeleccionada.precio) : 0
+        basePrecio += precioVariantesExtra(variantesExtra)
         let precioFinal = basePrecio
         if (!esCanje && producto.descuento && producto.descuento > 0) {
             precioFinal = basePrecio * (1 - producto.descuento / 100)
@@ -153,7 +155,11 @@ export function useDeliveryProductos({
             : 0
         const precioFinalNumber = esCanje ? 0 : precioFinal + precioAgregados
 
-        const nombresVariantes = [varianteSeleccionada?.nombre, varianteSecundariaSeleccionada?.nombre]
+        const nombresVariantes = [
+            varianteSeleccionada?.nombre,
+            varianteSecundariaSeleccionada?.nombre,
+            ...(variantesExtra ?? []).map((v) => v.nombre),
+        ]
             .filter(Boolean)
             .join(' · ')
         const baseNombre = nombresVariantes ? `${producto.nombre} - ${nombresVariantes}` : producto.nombre
@@ -177,6 +183,7 @@ export function useDeliveryProductos({
             varianteNombre: varianteSeleccionada?.nombre,
             varianteSecundariaId: varianteSecundariaSeleccionada?.id,
             varianteSecundariaNombre: varianteSecundariaSeleccionada?.nombre,
+            ...(variantesExtra?.length ? { variantesExtra } : {}),
             ingredientesExcluidos: ingredientesExcluidos || [],
             ingredientesExcluidosNombres: ingExNombres,
             agregados: agregados || [],

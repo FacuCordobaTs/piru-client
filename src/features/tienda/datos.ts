@@ -1,7 +1,7 @@
 import type { ConfiguracionPuntosDemo } from '@/lib/demo'
 import type { RestauranteTienda, Turno } from '@/lib/tienda'
 import type { CheckoutDeliveryData } from './checkout'
-import type { Agregado, Product } from './producto'
+import type { Agregado, Product, VarianteExtraElegida } from './producto'
 
 export interface ProductoTienda extends Omit<Product, 'categoria'> {
     categoria?: string | null
@@ -72,6 +72,8 @@ export type ItemCarritoTienda = {
     varianteNombre?: string
     varianteSecundariaId?: number
     varianteSecundariaNombre?: string
+    /** Una opción por grupo extra (3, 4…), ordenadas por grupo. */
+    variantesExtra?: VarianteExtraElegida[]
     ingredientesExcluidos?: number[]
     ingredientesExcluidosNombres?: string[]
     agregados?: Agregado[]

@@ -6,14 +6,14 @@ import { cn } from '@/lib/utils'
 import { Textarea } from '@/components/ui/textarea'
 import { fotosDeProducto } from '@/lib/fotosProducto'
 
-import type { Agregado, ConfiguracionPuntos, Product, Variante } from '@/features/tienda/producto'
+import { gruposVariantesExtra, type Agregado, type ConfiguracionPuntos, type Product, type Variante, type VarianteExtraElegida } from '@/features/tienda/producto'
 import { etiquetaPuntosCanje, puntosCanje, variantesCanjeables } from '@/features/tienda/puntosCanje'
 
 interface ProductDetailDrawerProps {
   product: Product | null
   open: boolean
   onClose: () => void
-  onAddToOrder: (product: Product, quantity: number, ingredientesExcluidos?: number[], agregados?: Agregado[], varianteSeleccionada?: Variante, varianteSecundariaSeleccionada?: Variante, nota?: string) => void
+  onAddToOrder: (product: Product, quantity: number, ingredientesExcluidos?: number[], agregados?: Agregado[], varianteSeleccionada?: Variante, varianteSecundariaSeleccionada?: Variante, nota?: string, variantesExtra?: VarianteExtraElegida[]) => void
   /** Lista ordenada de productos "hermanos" navegables desde el detalle. Si tiene ≥2
    *  items, se puede pasar al producto anterior/siguiente sin cerrar el drawer. */
   siblings?: Product[]
@@ -120,7 +120,8 @@ const navVariants = {
 }
 
 
-type CustomizationStage = 'primary' | 'secondary' | 'extrasPrimary' | 'extrasSecondary' | 'note'
+// `extra:N` es el grupo de variantes N (3, 4…): se elige como la secundaria.
+type CustomizationStage = 'primary' | 'secondary' | `extra:${number}` | 'extrasPrimary' | 'extrasSecondary' | 'note'
 
 export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, siblings, onNavigate, sistemaPuntos, configuracionPuntos }: ProductDetailDrawerProps) {
   const [stage, setStage] = useState<CustomizationStage>('primary')
@@ -129,6 +130,8 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
   const [agregadosSeleccionados, setAgregadosSeleccionados] = useState<Agregado[]>([])
   const [varianteSeleccionada, setVarianteSeleccionada] = useState<Variante | null>(null)
   const [varianteSecundariaSeleccionada, setVarianteSecundariaSeleccionada] = useState<Variante | null>(null)
+  // Opción elegida por grupo extra (clave: número de grupo).
+  const [variantesExtraSeleccionadas, setVariantesExtraSeleccionadas] = useState<Record<number, Variante>>({})
   const [nota, setNota] = useState('')
   const [addCount, setAddCount] = useState(0)
   const [showCounter, setShowCounter] = useState(false)
@@ -167,6 +170,7 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
       setAgregadosSeleccionados([])
       setVarianteSeleccionada(null)
       setVarianteSecundariaSeleccionada(null)
+      setVariantesExtraSeleccionadas({})
       setNota('')
       setQuantity(1)
       setAddCount(0)
@@ -196,14 +200,23 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
   const tieneAgregadosSecundarios = agregadosSecundarios.length > 0
   const tieneVariantes = !!(product?.variantes && product.variantes.length > 0)
   const tieneVariantesSecundarias = !!(product?.variantesSecundarias && product.variantesSecundarias.length > 0)
+  const gruposExtra = gruposVariantesExtra(product)
   const stages: CustomizationStage[] = [
     'primary',
     ...(tieneVariantesSecundarias ? ['secondary' as const] : []),
+    ...gruposExtra.map(g => `extra:${g.grupo}` as const),
     ...(tieneIngredientes || tieneAgregadosPrimarios ? ['extrasPrimary' as const] : []),
     ...(tieneAgregadosSecundarios ? ['extrasSecondary' as const] : []),
     ...(product?.permiteNota ? ['note' as const] : []),
   ]
   const stageIndex = stages.indexOf(stage)
+  const grupoExtraActual = stage.startsWith('extra:')
+    ? gruposExtra.find(g => `extra:${g.grupo}` === stage) ?? null
+    : null
+  const variantesExtraElegidas: VarianteExtraElegida[] = gruposExtra.flatMap(g => {
+    const v = variantesExtraSeleccionadas[g.grupo]
+    return v ? [{ grupo: g.grupo, id: v.id, nombre: v.nombre, precio: String(v.precio) }] : []
+  })
   const hayEtapaSiguiente = stageIndex < stages.length - 1
   const isExtrasStage = stage === 'extrasPrimary' || stage === 'extrasSecondary'
   const isDetailsStage = isExtrasStage || stage === 'note'
@@ -304,13 +317,17 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
     ? tieneVariantes && !varianteSeleccionada
     : stage === 'secondary'
       ? tieneVariantesSecundarias && !varianteSecundariaSeleccionada
-      : false
+      : grupoExtraActual
+        ? !variantesExtraSeleccionadas[grupoExtraActual.grupo]
+        : false
 
   // ── Cálculo de precio ──
   const precioBasePrimario = varianteSeleccionada
     ? parseFloat(varianteSeleccionada.precio)
     : parseFloat(String(product?.precio ?? 0))
-  const precioBase = precioBasePrimario + (varianteSecundariaSeleccionada ? parseFloat(varianteSecundariaSeleccionada.precio) : 0)
+  const precioBase = precioBasePrimario
+    + (varianteSecundariaSeleccionada ? parseFloat(varianteSecundariaSeleccionada.precio) : 0)
+    + variantesExtraElegidas.reduce((sum, v) => sum + (Number(v.precio) || 0), 0)
   const tieneDescuento = !!(product?.descuento && product.descuento > 0)
   const precioUnitConDescuento = tieneDescuento ? precioBase * (1 - (product!.descuento! / 100)) : precioBase
   const precioAgregados = agregadosSeleccionados.reduce((sum, ag) => sum + parseFloat(ag.precio || '0'), 0)
@@ -357,7 +374,7 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
   // En una etapa con lista de variantes no hay botón "Continuar": elegir una pasa sola a la etapa
   // siguiente. Queda el botón (y se elige sin avanzar) si ya se agregó una vez —ahí es "Agregar otro
   // igual"—, si no hay etapa siguiente —ahí es "Agregar"— o si faltan puntos para el canje.
-  const esEtapaVariantes = (stage === 'primary' && tieneVariantes) || stage === 'secondary'
+  const esEtapaVariantes = (stage === 'primary' && tieneVariantes) || stage === 'secondary' || grupoExtraActual !== null
   const avanzaAlElegir = esEtapaVariantes && addCount === 0 && !puntosInsuficientes && hayEtapaSiguiente
   const hayBotonPrincipal = !avanzaAlElegir
   const hayPie = hayBotonPrincipal || puedeNavegar
@@ -371,7 +388,10 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
 
   const elegirVariante = (variante: Variante) => {
     if (stage === 'primary') setVarianteSeleccionada(variante)
-    else setVarianteSecundariaSeleccionada(variante)
+    else if (grupoExtraActual) {
+      const grupo = grupoExtraActual.grupo
+      setVariantesExtraSeleccionadas(prev => ({ ...prev, [grupo]: variante }))
+    } else setVarianteSecundariaSeleccionada(variante)
     if (avanzaAlElegir) irAEtapa(stages[stageIndex + 1])
   }
 
@@ -397,7 +417,8 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
       agregadosSeleccionados.length > 0 ? agregadosSeleccionados : undefined,
       varianteSeleccionada ?? undefined,
       varianteSecundariaSeleccionada ?? undefined,
-      nota.trim() || undefined
+      nota.trim() || undefined,
+      variantesExtraElegidas.length > 0 ? variantesExtraElegidas : undefined
     )
     const newCount = addCount + 1
     setAddCount(newCount)
@@ -418,6 +439,7 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
   const partesResumen = [
     ...(varianteSeleccionada ? [sinCortes(varianteSeleccionada.nombre)] : []),
     ...(varianteSecundariaSeleccionada ? [sinCortes(varianteSecundariaSeleccionada.nombre)] : []),
+    ...variantesExtraElegidas.map(v => sinCortes(v.nombre)),
     ...agregadosSeleccionados.map(ag => sinCortes(`+${ag.nombre}`)),
     ...(ingredientesQuitados.length > 0 ? [`Sin${NBSP}${ingredientesQuitados.join(', ')}`] : []),
   ]
@@ -788,19 +810,25 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
                                     </div>
                                   )}
 
-                                  {((stage === 'primary' && tieneVariantes) || (stage === 'secondary' && tieneVariantesSecundarias)) && (
+                                  {((stage === 'primary' && tieneVariantes) || (stage === 'secondary' && tieneVariantesSecundarias) || grupoExtraActual) && (
                                     <div className="space-y-1">
                                       <p className="px-1 pb-1 text-[13px] font-medium text-muted-foreground">
                                         {stage === 'primary'
                                           ? (product.tituloVariantesPrimarias || 'Elegí una opción')
-                                          : (product.tituloVariantesSecundarias || 'Elegí también una segunda opción')}
+                                          : grupoExtraActual
+                                            ? (grupoExtraActual.titulo || 'Elegí otra opción')
+                                            : (product.tituloVariantesSecundarias || 'Elegí también una segunda opción')}
                                       </p>
                                       <div
                                         className="flex flex-col gap-0.5 overflow-y-auto overscroll-contain"
                                         style={{ maxHeight: MAX_VISIBLE_VARIANTS * ROW_H }}
                                       >
-                                        {(stage === 'primary' ? variantesPrimarias : product.variantesSecundarias!).map((v) => {
-                                          const sel = (stage === 'primary' ? varianteSeleccionada : varianteSecundariaSeleccionada)?.id === v.id
+                                        {(stage === 'primary' ? variantesPrimarias : grupoExtraActual ? grupoExtraActual.opciones : product.variantesSecundarias!).map((v) => {
+                                          const sel = (stage === 'primary'
+                                            ? varianteSeleccionada
+                                            : grupoExtraActual
+                                              ? variantesExtraSeleccionadas[grupoExtraActual.grupo]
+                                              : varianteSecundariaSeleccionada)?.id === v.id
                                           return (
                                             <button
                                               key={v.id}
@@ -813,8 +841,8 @@ export function ProductDetailDrawer({ product, open, onClose, onAddToOrder, sibl
                                               </span>
                                               <span className="flex items-center gap-2">
                                                 <span className={cn('text-[15px]', sel ? cn('font-semibold', TXT_ACENTO) : 'text-muted-foreground')}>
-                                                  {stage === 'secondary'
-                                                    ? (parseFloat(v.precio) > 0 ? `+$${formatPrecio(parseFloat(v.precio))}` : 'Incluido')
+                                                  {stage !== 'primary'
+                                                    ? (Number(v.precio) > 0 ? `+$${formatPrecio(Number(v.precio))}` : 'Incluido')
                                                     : esCanje
                                                       ? `${puntosCanje(product, v).toLocaleString('es-AR')} pts`
                                                       : `$${formatPrecio(parseFloat(v.precio))}`}

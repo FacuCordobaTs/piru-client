@@ -191,6 +191,7 @@ interface CheckoutDeliveryGrupalProps {
     imagenUrl?: string | null
     varianteNombre?: string | null
     varianteSecundariaNombre?: string | null
+    variantesExtra?: { nombre: string }[] | null
     agregados?: { id: number; nombre: string }[]
     ingredientesExcluidosNombres?: string[]
   }[]
@@ -1551,6 +1552,7 @@ export function CheckoutDeliveryGrupal({
             item.tieneSelectorMedallon || varianteMedallon ? (varianteMedallon ?? 'Simple') : null,
             item.varianteNombre,
             item.varianteSecundariaNombre,
+            ...(item.variantesExtra ?? []).map(v => v.nombre),
           ].filter(Boolean)
           const extras = item.agregados?.filter(agregado => etiquetaVarianteMedallon(agregado.nombre) === null) ?? []
           return (

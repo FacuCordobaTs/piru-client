@@ -13,12 +13,23 @@ export type PedidoHistorico = {
         cantidad: number | null
         varianteId: number | null
         varianteSecundariaId: number | null
+        /** Snapshot de los grupos extra (`[{ grupo, id, nombre, precio }]`) o null. */
+        variantesExtra?: unknown
         ingredientesExcluidos: unknown
         agregados: unknown
         nota: string | null
         esCanjePuntos: boolean | null
     }[]
 }
+
+/** Ids de un snapshot de grupos extra (`[{ id }]` o `[id]`), ordenados. */
+export const idsVariantesExtra = (valor: unknown): number[] =>
+    Array.isArray(valor)
+        ? valor
+              .map((v) => Number(v && typeof v === 'object' ? (v as { id?: unknown }).id : v))
+              .filter((id) => Number.isInteger(id) && id > 0)
+              .sort((a, b) => a - b)
+        : []
 
 export const firmaPedido = (pedido: PedidoHistorico) =>
     pedido.items
@@ -28,6 +39,9 @@ export const firmaPedido = (pedido: PedidoHistorico) =>
                 cantidad: item.cantidad ?? 1,
                 varianteId: item.varianteId ?? null,
                 varianteSecundariaId: item.varianteSecundariaId ?? null,
+                ...(idsVariantesExtra(item.variantesExtra).length
+                    ? { variantesExtraIds: idsVariantesExtra(item.variantesExtra) }
+                    : {}),
                 ingredientesExcluidos: Array.isArray(item.ingredientesExcluidos)
                     ? [...item.ingredientesExcluidos].map(Number).sort((a, b) => a - b)
                     : [],
@@ -99,6 +113,8 @@ export type ItemCarritoPrearmado = {
     cantidad: number
     varianteId?: number
     varianteSecundariaId?: number
+    /** Una opción por grupo extra (3, 4…); en el rep `v2:` viaja como `e`. */
+    variantesExtraIds?: number[]
     agregadoIds: number[]
 }
 
@@ -119,6 +135,8 @@ export function parseCarritoPrearmado(rep: string): ItemCarritoPrearmado[] {
             if (!Number.isInteger(raw.p) || !Number.isInteger(raw.q) || (raw.q as number) < 1) return []
             if (raw.v !== undefined && !Number.isInteger(raw.v)) return []
             if (raw.s !== undefined && !Number.isInteger(raw.s)) return []
+            if (raw.e !== undefined && (!Array.isArray(raw.e) || raw.e.some((id) => !Number.isInteger(id))))
+                return []
             if (raw.a !== undefined && (!Array.isArray(raw.a) || raw.a.some((id) => !Number.isInteger(id))))
                 return []
             return [
@@ -127,6 +145,7 @@ export function parseCarritoPrearmado(rep: string): ItemCarritoPrearmado[] {
                     cantidad: Math.min(99, raw.q as number),
                     ...(raw.v === undefined ? {} : { varianteId: raw.v as number }),
                     ...(raw.s === undefined ? {} : { varianteSecundariaId: raw.s as number }),
+                    ...(raw.e === undefined ? {} : { variantesExtraIds: raw.e as number[] }),
                     agregadoIds: (raw.a ?? []) as number[],
                 },
             ]

@@ -197,6 +197,7 @@ function lineaDeEjemplo(p: ProductoBase) {
         productoId: p.id,
         varianteId: p.variantes[0]?.id,
         varianteSecundariaId: p.variantesSecundarias[0]?.id,
+        variantesExtraIds: p.gruposVariantesExtra.map((g) => g.opciones[0].id),
     }
     const v = validarItem(p, item)
     return v.ok ? { ...v.linea, key: claveLinea(v.linea), cantidad: 1 } : null
@@ -281,6 +282,11 @@ function Hoja({ producto, canje, cerrar }: { producto: ProductoBase; canje: bool
     const [secundaria, setSecundaria] = useState<number | undefined>(
         producto.variantesSecundarias.length === 1 ? producto.variantesSecundarias[0].id : undefined
     )
+    // Grupos extra (3, 4…): opción elegida por número de grupo; con una sola opción ya queda elegida.
+    const [extra, setExtra] = useState<Record<number, number>>(() =>
+        Object.fromEntries(producto.gruposVariantesExtra.filter((g) => g.opciones.length === 1).map((g) => [g.grupo, g.opciones[0].id]))
+    )
+    const variantesExtraIds = producto.gruposVariantesExtra.flatMap((g) => (extra[g.grupo] !== undefined ? [extra[g.grupo]] : []))
     const [agregados, setAgregados] = useState<number[]>([])
     const [sin, setSin] = useState<number[]>([])
     const [nota, setNota] = useState('')
@@ -320,6 +326,7 @@ function Hoja({ producto, canje, cerrar }: { producto: ProductoBase; canje: bool
         cantidad,
         varianteId: variante,
         varianteSecundariaId: secundaria,
+        ...(variantesExtraIds.length > 0 ? { variantesExtraIds } : {}),
         agregados: canje ? [] : agregados,
         ingredientesExcluidos: sin,
         nota,
@@ -331,10 +338,14 @@ function Hoja({ producto, canje, cerrar }: { producto: ProductoBase; canje: bool
     const unitario = useMemo(() => {
         const base =
             (producto.variantes.find((v) => v.id === variante)?.precio ?? producto.precio) +
-            (producto.variantesSecundarias.find((v) => v.id === secundaria)?.precio ?? 0)
+            (producto.variantesSecundarias.find((v) => v.id === secundaria)?.precio ?? 0) +
+            producto.gruposVariantesExtra.reduce(
+                (suma, g) => suma + (g.opciones.find((o) => o.id === extra[g.grupo])?.precio ?? 0),
+                0
+            )
         const extras = agregados.reduce((s, a) => s + (producto.agregados.find((o) => o.id === a)?.precio ?? 0), 0)
         return { lista: base + extras, final: (producto.descuento > 0 ? base * (1 - producto.descuento / 100) : base) + extras }
-    }, [producto, variante, secundaria, agregados])
+    }, [producto, variante, secundaria, extra, agregados])
     const local = tienda.get().datos?.local
     const bloqueado = !producto.disponible || local?.pausado
 
@@ -425,6 +436,22 @@ function Hoja({ producto, canje, cerrar }: { producto: ProductoBase; canje: bool
                                 ))}
                             </Grupo>
                         )}
+                        {producto.gruposVariantesExtra.map((g) => (
+                            <Grupo key={g.grupo} titulo={g.titulo} obligatorio>
+                                {g.opciones.map((v) => (
+                                    <label className="piru-opcion" key={v.id}>
+                                        <input
+                                            type="radio"
+                                            name={`${titulo}-e${g.grupo}`}
+                                            checked={extra[g.grupo] === v.id}
+                                            onChange={() => setExtra((prev) => ({ ...prev, [g.grupo]: v.id }))}
+                                        />
+                                        <span>{v.nombre}</span>
+                                        {v.precio > 0 && <em>+ {formatoPesos(v.precio)}</em>}
+                                    </label>
+                                ))}
+                            </Grupo>
+                        ))}
                         {producto.ingredientes.length > 0 && (
                             <Grupo titulo="Ingredientes">
                                 {producto.ingredientes.map((i) => (

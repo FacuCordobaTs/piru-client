@@ -1,7 +1,8 @@
 import { etiquetaVarianteMedallon } from '@/components/CheckoutDeliveryGrupal'
 import { useEffect } from 'react'
 import type { ItemCarritoTienda } from '../datos'
-import { firmaPedido, type PedidoHistorico } from './modelo'
+import { firmaPedido, idsVariantesExtra, type PedidoHistorico } from './modelo'
+import { precioVariantesExtra, resolverVariantesExtra } from '../producto'
 import type { DeliveryState } from './useDeliveryState'
 
 type Contexto = Pick<
@@ -167,9 +168,11 @@ export function usePedidoHabitual({
                               (opcion) => opcion.id === item.varianteSecundariaId
                           )
                         : null
+                    const variantesExtra = resolverVariantesExtra(producto, idsVariantesExtra(item.variantesExtra))
                     if (
                         (producto.variantes?.length && !variante) ||
-                        (producto.variantesSecundarias?.length && !varianteSecundaria)
+                        (producto.variantesSecundarias?.length && !varianteSecundaria) ||
+                        !variantesExtra
                     )
                         return null
 
@@ -193,13 +196,18 @@ export function usePedidoHabitual({
 
                     let precio = variante ? Number(variante.precio) : Number(producto.precio)
                     precio += varianteSecundaria ? Number(varianteSecundaria.precio) : 0
+                    precio += precioVariantesExtra(variantesExtra)
                     if (Number(producto.descuento || 0) > 0)
                         precio *= 1 - Number(producto.descuento || 0) / 100
                     precio += agregados.reduce(
                         (suma: number, agregado) => suma + Number(agregado.precio || 0),
                         0
                     )
-                    const variantesNombre = [variante?.nombre, varianteSecundaria?.nombre]
+                    const variantesNombre = [
+                        variante?.nombre,
+                        varianteSecundaria?.nombre,
+                        ...variantesExtra.map((v) => v.nombre),
+                    ]
                         .filter((valor): valor is NonNullable<typeof valor> => valor != null)
                         .join(' · ')
                     return {
@@ -221,6 +229,7 @@ export function usePedidoHabitual({
                         varianteNombre: variante?.nombre,
                         varianteSecundariaId: varianteSecundaria?.id,
                         varianteSecundariaNombre: varianteSecundaria?.nombre,
+                        ...(variantesExtra.length ? { variantesExtra } : {}),
                         ingredientesExcluidos: excluidos,
                         ingredientesExcluidosNombres,
                         agregados,

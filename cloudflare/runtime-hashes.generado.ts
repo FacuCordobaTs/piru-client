@@ -7,8 +7,8 @@ export const HASHES_RUNTIME: Record<string, string> = {
     "motion.js": "eb4ace1f0510b3d6",
     "react-router.js": "38989fd306014529",
     "lucide.js": "3efaaf5ef981ed6d",
-    "sdk.js": "7a1d85aedc275451",
+    "sdk.js": "1aca825d4da7c9ae",
     "boot.js": "dea378d6007fdc9f",
     "preview.js": "088de15afa833ea9",
-    "demo.js": "5dafecf3e64ff627"
+    "demo.js": "4babdf882b43adc1"
 }
